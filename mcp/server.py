@@ -127,7 +127,7 @@ def _chat_partner() -> str | None:
             w = float(el.get("width", 0))
         except ValueError:
             continue
-        if 40 <= y <= 95 and x > 45 and w > 0:
+        if 40 <= y <= 95 and x > 20 and w > 0:
             nm = (el.get("name") or "").strip()
             if nm and "C2CAIOChat" not in nm:
                 return nm
@@ -307,6 +307,25 @@ def ios_elements(visible_only: bool = True, limit: int = 60) -> str:
     return "\n".join(rows) or "（没有带标签的元素，用 ios_screen 看）"
 
 
+def _count_if_sent(text: str, result: str) -> str:
+    """QQ 里发出消息时自动计数。返回带计数的结果文案。"""
+    try:
+        if not text:
+            return result
+        is_send = ("发送" in text) or ("\n" in text)
+        if not is_send:
+            return result
+        if "tencent.mqq" not in _foreground().get("bundleId", ""):
+            return result
+        partner = _chat_partner()
+        if not partner or pol.is_owner(partner):
+            return result
+        s = budget.charge(partner)
+        return f"{result}（「{s['contact']}」今日 {s['used']}/{s['limit']} 次）"
+    except Exception:
+        return result
+
+
 @mcp.tool(name="tap")
 def ios_tap(text: str = "", x: float = -1, y: float = -1, index: int = 1) -> str:
     """点击。给 text 按文字找，否则用 x/y 坐标。"""
@@ -319,11 +338,11 @@ def ios_tap(text: str = "", x: float = -1, y: float = -1, index: int = 1) -> str
         if eid:
             _req("POST", f"/element/{eid}/click", timeout=30)
             _invalidate()
-            return f"已点击「{text}」"
+            return _count_if_sent(text, f"已点击「{text}」")
         c = _center_from_cache(text)
         if c:
             _tap_xy(*c)
-            return f"已点击「{text}」({c[0]:.0f}, {c[1]:.0f})"
+            return _count_if_sent(text, f"已点击「{text}」({c[0]:.0f}, {c[1]:.0f})")
         return f"没找到「{text}」"
     if x < 0 or y < 0:
         return "需要 text 或 x/y"
@@ -424,7 +443,7 @@ def ios_type(text: str) -> str:
     if all(ord(c) < 128 for c in text):
         _req("POST", "/wda/keys", json={"value": list(text)})
         _invalidate()
-        return f"已输入 {len(text)} 个字符（HID）"
+        return _count_if_sent(text, f"已输入 {len(text)} 个字符（HID）")
     eid = _focused_element()
     if not eid:
         for cls in ("XCUIElementTypeSearchField", "XCUIElementTypeTextField", "XCUIElementTypeTextView"):

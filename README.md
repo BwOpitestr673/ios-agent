@@ -135,8 +135,11 @@ python scripts\watch_course.py --lesson 3.1
 ```powershell
 ios_budget                        → 今天各联系人的次数
 ios_budget("忏2.0...")           → 单个人
-ios_budget_charge("忏2.0...")    → 回完一条记一次
 ```
+
+**计数是自动的**：在非主人会话里按回车发送（或点「发送」）时，
+`ios_type` / `ios_tap` 会自动 +1，并在返回里带上 `（今日 3/80 次）`。
+不需要再手动记账（`ios_budget_charge` 只用于人工补录）。
 
 到 80 次后，`ios_type` 在**该联系人的会话**里直接返回：
 
