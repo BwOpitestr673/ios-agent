@@ -124,8 +124,26 @@ def _foreground() -> dict:
     return d
 
 
+def _alert_buttons() -> list[str] | None:
+    """界面上有系统弹窗时，返回它的按钮文字；没有返回 None。"""
+    try:
+        root = ET.fromstring(_source())
+    except Exception:
+        return None
+    for el in root.iter():
+        if el.tag == "XCUIElementTypeAlert":
+            btns = []
+            for b in el.iter():
+                if b.tag in ("XCUIElementTypeButton", "XCUIElementTypeLink"):
+                    nm = (b.get("name") or b.get("label") or "").strip()
+                    if nm:
+                        btns.append(nm)
+            return btns
+    return None
+
+
 def _guard(kind: str = "action", text: str = "") -> str | None:
-    """返回拒绝原因；None 表示放行。kind='input' 时额外检查验证码/密码界面。"""
+    """返回拒绝原因；None 表示放行。kind 决定检查强度。"""
     if pol.disabled():
         return None
     fg = _foreground()
@@ -145,6 +163,18 @@ def _guard(kind: str = "action", text: str = "") -> str | None:
             why = pol.check_input_screen(xml)
             if why:
                 return f"⛔ 已拦截：{why}。"
+        if kind in ("action", "input"):
+            btns = _alert_buttons()
+            if btns is not None:
+                safe = pol.alert_safe_buttons()
+                if text and any(s in text for s in safe):
+                    pass
+                else:
+                    opts = " / ".join(btns[:6]) or "（读不到按钮）"
+                    return ("⛔ 检测到系统弹窗，需人工确认。"
+                            f"弹窗按钮：{opts}。"
+                            f"只允许点「{'」「'.join(safe[:4])}」这类否定项；"
+                            "需要授权的话，请让用户手动处理。")
     except Exception:
         pass
     return None

@@ -66,6 +66,12 @@
     "双重认证"
   ],
 
+  "alert_safe_buttons": [
+    "不允许", "不", "否", "取消", "拒绝", "关闭",
+    "以后", "稍后", "暂不", "暂时不", "跳过", "不再",
+    "不，谢谢", "以后再说", "稍后再说"
+  ],
+
   "allow_secure_text_input": false,
 
   "note": "blocked 命中直接拒绝；allowlist 模式下不在 allowed 里的 App 一律拒绝"

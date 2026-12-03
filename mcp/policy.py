@@ -92,6 +92,10 @@ def allow_secure_text() -> bool:
     return bool(_load().get("allow_secure_text_input"))
 
 
+def alert_safe_buttons() -> list[str]:
+    return _load().get("alert_safe_buttons") or []
+
+
 def summary() -> str:
     p = _load()
     mode = (p.get("mode") or "denylist").lower()

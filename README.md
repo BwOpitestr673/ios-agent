@@ -98,6 +98,7 @@ python -m pip install -r mcp\requirements.txt
 | `blocked_screen_phrases` | 界面出现这些词时拒绝一切操作（放破坏性内容） |
 | `sensitive_input_phrases` | 界面出现这些词时只禁止自动输入（验证码/密码） |
 | `allow_secure_text_input` | 是否允许往密码框输入，默认 `false` |
+| `alert_safe_buttons` | 系统弹窗里只允许点这些否定项 |
 
 被拦截时工具会返回 `⛔ 已拦截：...`，agent 能看懂但做不到。
 临时自己调试可以 `$env:IOS_ALLOW_UNSAFE="1"` 整体关闭（别长期开着）。
