@@ -103,6 +103,31 @@ python -m pip install -r mcp\requirements.txt
 被拦截时工具会返回 `⛔ 已拦截：...`，agent 能看懂但做不到。
 临时自己调试可以 `$env:IOS_ALLOW_UNSAFE="1"` 整体关闭（别长期开着）。
 
+### QQ 只允许发消息
+
+`app_rules` 里对 QQ 用了 `mode: "only"`，只放行：
+
+```
+🐟145†0r（唯一联系人） · 发送 · 返回 · 消息 · 取消
+```
+
+坐标点击在 QQ 里直接禁用（防止误触底部标签），频道/联系人/动态/钱包/通话全部拦。
+
+发消息的完整流程（实测可用）：
+
+```python
+ios_actions([
+  {"launch": "com.tencent.mqq"}, {"wait": 3},
+  {"tap": "🐟145†0r"}, {"wait": 2.5},
+  {"tap": "消息"}, {"wait": 1},
+  {"type": "要发的内容"}, {"wait": 1},
+  {"type": "\n"},          # 回车 = 发送
+])
+```
+
+注意：QQ 的发送键是**键盘上的 send**，不在元素树里，所以用回车发，不要去找"发送"按钮。
+中文走 `setValue`，回车走 HID，两步分开调用才稳。
+
 ### 性能基线（iPhone 12 / USB）
 
 | 操作 | 耗时 |

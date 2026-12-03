@@ -20,7 +20,8 @@
     "cn.lanjing.cailianshe",
     "com.apple.weather",
     "com.netease.cloudmusic",
-    "com.able-elec.WisdomTreeZs"
+    "com.able-elec.WisdomTreeZs",
+    "com.tencent.mqq"
   ],
 
   "blocked_bundle_patterns": [
@@ -71,6 +72,14 @@
     "以后", "稍后", "暂不", "暂时不", "跳过", "不再",
     "不，谢谢", "以后再说", "稍后再说"
   ],
+
+  "app_rules": {
+    "com.tencent.mqq": {
+      "mode": "only",
+      "allow_texts": ["🐟145†0r", "发送", "返回", "消息", "取消"],
+      "note": "QQ 只允许给唯一联系人发消息，其余入口（频道/联系人/动态/钱包/空间/通话）全部拦"
+    }
+  },
 
   "allow_secure_text_input": false,
 

@@ -154,6 +154,13 @@ def _guard(kind: str = "action", text: str = "") -> str | None:
         why = pol.check_action_text(text)
         if why:
             return f"⛔ 已拦截：{why}。"
+        why = pol.check_app_action(fg.get("bundleId", ""), text, kind)
+        if why:
+            return f"⛔ 已拦截：{why}。"
+    elif kind == "action":
+        why = pol.check_app_action(fg.get("bundleId", ""), "", kind)
+        if why:
+            return f"⛔ 已拦截：{why}。"
     try:
         xml = _source()
         why = pol.check_screen(xml)

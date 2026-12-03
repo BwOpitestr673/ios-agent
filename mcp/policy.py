@@ -96,6 +96,31 @@ def alert_safe_buttons() -> list[str]:
     return _load().get("alert_safe_buttons") or []
 
 
+def app_rule(bundle: str) -> dict | None:
+    if disabled():
+        return None
+    rules = _load().get("app_rules") or {}
+    for pat, rule in rules.items():
+        if re.search(pat, bundle or "", re.I):
+            return rule
+    return None
+
+
+def check_app_action(bundle: str, text: str, kind: str = "action") -> str | None:
+    """App 级白名单：例如 QQ 只允许发消息给指定联系人。"""
+    rule = app_rule(bundle)
+    if not rule or rule.get("mode") != "only":
+        return None
+    allow = rule.get("allow_texts") or []
+    if kind == "swipe":
+        return None
+    if not text:
+        return "该 App 只允许按文字操作，坐标点击已禁用"
+    if any(a in text for a in allow):
+        return None
+    return f"该 App 只允许：{'、'.join(allow[:3])} 等操作"
+
+
 def summary() -> str:
     p = _load()
     mode = (p.get("mode") or "denylist").lower()
