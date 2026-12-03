@@ -33,8 +33,8 @@ mcp = FastMCP(
         "（游戏、画布、视频）时才用，因为它更慢也更耗 token。"
         "连续多步用 ios_actions 一次下发；等界面变化用 ios_wait_for 而不是盲目 sleep。"
         "往 Flutter/WebView 输入框填中文：直接 ios_type 会被拒绝（setValue 会把 WDA 卡死），"
-        "改用 ios_paste_into(text)，它会自己找输入框、写剪贴板、用系统「粘贴」菜单贴进去；"
-        "大约 15 秒，不用先 ios_elements 拿坐标。"
+        "改用 ios_paste_into(text)：自己定位输入框、写剪贴板、用系统「粘贴」菜单贴进去并读回校验。"
+        "要直接发出去就加 send=True，省掉一次往返。约 15 秒，不用先 ios_elements 拿坐标。"
     ),
 )
 
@@ -401,11 +401,52 @@ def _find_input_box() -> tuple[float, float] | None:
     return best[1] if best else None
 
 
-def _textview_at(x: float, y: float) -> str | None:
-    """(x, y) 落在哪个输入框里，返回它的当前文本（取面积最小的那个）。"""
+def _tree() -> ET.Element | None:
+    """拉一次完整界面树，失败返回 None。"""
     try:
-        root = ET.fromstring(_source(force=True))
+        return ET.fromstring(_source(force=True))
     except Exception:
+        return None
+
+
+def _keyboard_up() -> bool:
+    """软键盘是不是已经在屏幕上（命中缓存，几乎不花时间）。"""
+    try:
+        return "XCUIElementTypeKeyboard" in _source()
+    except Exception:
+        return False
+
+
+def _find_in_tree(root, name: str, prefer=("XCUIElementTypeButton",)) -> tuple[float, float] | None:
+    """在树里按名字找元素，优先按钮类，返回中心点。"""
+    if root is None:
+        return None
+    hits = []
+    for el in root.iter():
+        nm = (el.get("name") or el.get("label") or "").strip()
+        if nm != name:
+            continue
+        try:
+            x = float(el.get("x", 0) or 0)
+            y = float(el.get("y", 0) or 0)
+            w = float(el.get("width", 0) or 0)
+            h = float(el.get("height", 0) or 0)
+        except ValueError:
+            continue
+        if w <= 0 or h <= 0:
+            continue
+        hits.append((1 if el.tag in prefer else 0, x + w / 2, y + h / 2))
+    if not hits:
+        return None
+    hits.sort(key=lambda t: t[0], reverse=True)
+    return (hits[0][1], hits[0][2])
+
+
+def _textview_at(x: float, y: float, root=None) -> str | None:
+    """(x, y) 落在哪个输入框里，返回它的当前文本（取面积最小的那个）。"""
+    if root is None:
+        root = _tree()
+    if root is None:
         return None
     best = None
     for el in root.iter("XCUIElementTypeTextView"):
@@ -804,11 +845,13 @@ def ios_paste(text: str) -> str:
 
 @mcp.tool(name="paste_into")
 @_leased
-def ios_paste_into(text: str, x: float = -1, y: float = -1) -> str:
-    """把文本一步粘贴进输入框：写剪贴板 → 回原 App → 点一下 → 长按 → 点「粘贴」。
+def ios_paste_into(text: str, x: float = -1, y: float = -1, send: bool = False) -> str:
+    """把文本一步粘贴进输入框：写剪贴板 → 回原 App → 定位 → 点一下 → 长按 → 点「粘贴」。
 
-    不给 x/y 时自动找输入框（优先占位符「发消息」，其次最靠下的输入控件），
-    这样不用先 ios_elements 拿坐标，省一次往返和一棵元素树。
+    不给 x/y 时自动找输入框，而且是在**切换回目标 App 之后**才定位——
+    因为切 App 时键盘状态会变，输入框会上下移动约 200pt，提前量的坐标一定会点空。
+
+    send=True 时，粘贴校验通过后顺手点「发送」（QQ 会计入每日额度）。
 
     Flutter/WebView 的输入框写不进中文（setValue 会卡死 WDA），但支持系统「粘贴」菜单，
     这是目前唯一能自动填中文的路子。
@@ -817,11 +860,6 @@ def ios_paste_into(text: str, x: float = -1, y: float = -1) -> str:
     why = _guard(kind="input", text=text)
     if why:
         return why
-    if x < 0 or y < 0:
-        pos = _find_input_box()
-        if not pos:
-            return "⛔ 没找到输入框。先 ios_elements 看一眼，再传 x/y。"
-        x, y = pos
     fg = _foreground().get("bundleId", "")
     tail = text.strip()[-20:]
     last = "?"
@@ -837,23 +875,62 @@ def ios_paste_into(text: str, x: float = -1, y: float = -1) -> str:
         if fg and "mobilenotes" not in fg:
             _req("POST", "/wda/apps/launch", json={"bundleId": fg}, timeout=30)
             _wait_fg(fg, 6)
-            time.sleep(0.4)
+            time.sleep(0.45)          # 等窗口恢复、键盘归位
+
+        # 坐标在切回来之后再量
+        if x < 0 or y < 0:
+            pos = _find_input_box()
+            if not pos:
+                last = "没找到输入框"
+                continue
+            x, y = pos
+        elif attempt > 0:
+            pos = _find_input_box()
+            if pos:
+                x, y = pos
+
+        kb = _keyboard_up()
         _tap_xy(x, y)
-        time.sleep(0.2)
-        if not _long_press_menu(x, y, "粘贴"):
+        if not kb:
+            # 键盘是点下去才弹的，弹起来会把输入框顶上去，得重新量
+            time.sleep(0.7)
+            pos = _find_input_box()
+            if pos and abs(pos[1] - y) > 20:
+                x, y = pos
+        time.sleep(0.15)
+
+        ok = _long_press_menu(x, y, "粘贴")
+        if not ok:
+            # 自愈：位置可能又变了，重新定位再按一次
+            pos = _find_input_box()
+            if pos and (abs(pos[0] - x) > 8 or abs(pos[1] - y) > 8):
+                x, y = pos
+                ok = _long_press_menu(x, y, "粘贴")
+        if not ok:
             last = "没弹出「粘贴」菜单"
             continue
-        time.sleep(0.4)
-        got = _textview_at(x, y)
+
+        time.sleep(0.35)
+        root = _tree()
+        got = _textview_at(x, y, root)
         if got is None:
             return f"已粘贴 {len(text)} 字（这个输入框读不到内容，没校验）"
-        if tail and tail in got:
+        if not ((tail and tail in got) or len(got) >= 500):
+            last = f"粘贴后内容对不上（框里 {len(got)} 字）"
+            _invalidate()
+            continue
+
+        if not send:
             return f"已粘贴 {len(text)} 字"
-        if len(got) >= 500:
-            # WDA 读超长输入框会截断到 512 字，没法严格比对
-            return f"已粘贴 {len(text)} 字（输入框太长读不全，未严格校验）"
-        last = f"粘贴后内容对不上（框里 {len(got)} 字）"
-        _invalidate()
+
+        btn = _find_in_tree(root, "发送")
+        if not btn:
+            btn = _find_in_tree(_tree(), "发送")
+        if not btn:
+            return f"已粘贴 {len(text)} 字，但没找到「发送」按钮，请手动点一下"
+        _tap_xy(*btn)
+        time.sleep(0.3)
+        return _count_if_sent("发送", f"已粘贴并发送 {len(text)} 字")
     return f"⛔ 粘贴失败：{last}（重试过一次）"
 
 
