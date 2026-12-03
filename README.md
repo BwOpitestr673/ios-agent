@@ -39,6 +39,9 @@ Sideloadly 会在原 bundle id 后面追加开发者团队 ID，**换机器或�
 
 # 不开 WDA 直接截图（排障用）
 .\scripts\shoot.ps1 -Open
+
+# 防止屏幕空闲变暗（可选）
+python scripts\keepawake.py            # 每 25 秒在导航栏空点一下
 ```
 
 `serve.ps1` 打印 `WDA 就绪: http://127.0.0.1:8100` 就成了。
