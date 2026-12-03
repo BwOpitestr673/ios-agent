@@ -32,7 +32,9 @@ mcp = FastMCP(
         "再 ios_tap(text=...) 点击。截图（ios_screen）只在元素树为空或纯图形界面"
         "（游戏、画布、视频）时才用，因为它更慢也更耗 token。"
         "连续多步用 ios_actions 一次下发；等界面变化用 ios_wait_for 而不是盲目 sleep。"
-        "遇到非原生输入框（Flutter/WebView）不要写中文，会被拒绝。"
+        "往 Flutter/WebView 输入框填中文：直接 ios_type 会被拒绝（setValue 会把 WDA 卡死），"
+        "改用 ios_paste_into(text, x, y)，它走系统「粘贴」菜单，一次调用搞定；"
+        "只想先写剪贴板再用 ios_paste，但两者都要 6–10 秒。"
     ),
 )
 
@@ -294,6 +296,107 @@ def _tap_xy(x: float, y: float):
     _invalidate()
 
 
+def _press_xy(x: float, y: float, ms: int = 900):
+    """在 (x, y) 按住 ms 毫秒。"""
+    _req("POST", "/actions", json={"actions": [{
+        "type": "pointer", "id": "finger1", "parameters": {"pointerType": "touch"},
+        "actions": [
+            {"type": "pointerMove", "duration": 0, "x": int(x), "y": int(y)},
+            {"type": "pointerDown", "button": 0},
+            {"type": "pause", "duration": int(ms)},
+            {"type": "pointerUp", "button": 0},
+        ]}]})
+    _invalidate()
+
+
+def _menu_click(text: str, tries: int = 4) -> bool:
+    """点系统编辑菜单里的一项（菜单在浮层里，按坐标点最稳）。"""
+    for _ in range(tries):
+        try:
+            root = ET.fromstring(_source(force=True))
+        except Exception:
+            time.sleep(0.4)
+            continue
+        for el in root.iter():
+            if el.tag != "XCUIElementTypeMenuItem":
+                continue
+            nm = (el.get("name") or el.get("label") or "").strip()
+            if nm != text:
+                continue
+            try:
+                x = float(el.get("x", 0) or 0)
+                y = float(el.get("y", 0) or 0)
+                w = float(el.get("width", 0) or 0)
+                h = float(el.get("height", 0) or 0)
+            except ValueError:
+                continue
+            _tap_xy(x + w / 2, y + h / 2)
+            return True
+        time.sleep(0.5)
+    return False
+
+
+def _scratch_note() -> tuple[str, float, float] | None:
+    """打开备忘录里的中转笔记，返回 (元素 id, 正文中心 x, 正文中心 y)。"""
+    _req("POST", "/wda/apps/launch", json={"bundleId": "com.apple.mobilenotes"}, timeout=30)
+    time.sleep(2.5)
+    for _ in range(3):
+        try:
+            els = _req("POST", "/elements",
+                       json={"using": "class name", "value": "XCUIElementTypeTextView"},
+                       timeout=25) or []
+        except Exception:
+            els = []
+        for e in els:
+            try:
+                r = _req("GET", f"/element/{e['ELEMENT']}/rect", timeout=20)
+            except Exception:
+                continue
+            if float(r.get("width", 0)) >= 380 and float(r.get("height", 0)) >= 300:
+                return (e["ELEMENT"],
+                        float(r["x"]) + float(r["width"]) / 2,
+                        float(r["y"]) + float(r["height"]) / 2)
+        # 不在编辑页，找“新建备忘录”
+        c = _center_from_cache("新建") or _center_from_cache("Compose") or _center_from_cache("新备忘录")
+        if not c:
+            break
+        _tap_xy(*c)
+        time.sleep(2.0)
+    return None
+
+
+def _fill_clipboard(text: str) -> str:
+    """借备忘录把文本塞进系统剪贴板：写入 → 全选 → 拷贝。"""
+    note = _scratch_note()
+    if not note:
+        return "打不开备忘录中转页"
+    eid, cx, cy = note
+    _tap_xy(cx, cy)
+    time.sleep(0.8)
+    _press_xy(cx, cy, 1100)
+    time.sleep(1.1)
+    if not _menu_click("全选"):
+        return "备忘录里没弹出「全选」菜单"
+    time.sleep(0.8)
+    try:
+        _req("POST", f"/element/{eid}/value",
+             json={"text": text, "value": list(text)}, timeout=15)
+    except Exception as e:
+        _invalidate()
+        return f"写入中转笔记失败: {e}"
+    _invalidate()
+    time.sleep(1.0)
+    _press_xy(cx, cy, 1100)
+    time.sleep(1.1)
+    if not _menu_click("全选"):
+        return "选中新文本失败"
+    time.sleep(0.8)
+    if not _menu_click("拷贝"):
+        return "没找到「拷贝」菜单"
+    time.sleep(0.5)
+    return "已写入剪贴板"
+
+
 @mcp.tool(name="status")
 def ios_status() -> str:
     """检查 WDA 是否在线，返回设备与 WDA 版本。"""
@@ -530,7 +633,9 @@ def ios_type(text: str) -> str:
     native = _focused_native()
     if native is None:
         return ("⛔ 当前输入框不是原生控件（可能来自 Flutter/WebView），"
-                "写中文会让 WDA 卡死，已拒绝。可改用英文输入，或 ios_paste 后手动粘贴。")
+                "写中文会让 WDA 卡死，已拒绝。"
+                "中文改用 ios_paste_into(text, x, y)（走系统「粘贴」菜单），"
+                "英文照常 ios_type。")
     eid = native[0]
     try:
         _req("POST", f"/element/{eid}/value", json={"text": text, "value": list(text)}, timeout=8)
@@ -548,12 +653,54 @@ def ios_type(text: str) -> str:
 @mcp.tool(name="paste")
 @_leased
 def ios_paste(text: str) -> str:
-    """把文本写入设备剪贴板（含中文），之后长按输入框点「粘贴」。"""
+    """把文本（含中文）放进手机剪贴板，之后在目标输入框长按选「粘贴」。
+
+    注意：WDA 的 setPasteboard 在 iOS 15 上不生效（返回成功但剪贴板没变），
+    这里改用备忘录中转：写入 → 全选 → 拷贝。
+    """
+    why = _guard(kind="input", text=text)
+    if why:
+        return why
     try:
-        _req("POST", "/wda/setPasteboard", json={"content": base64.b64encode(text.encode()).decode()}, timeout=20)
-        return "已写入剪贴板，长按输入框选择「粘贴」"
+        r = _fill_clipboard(text)
     except Exception as e:
-        return f"写入剪贴板失败: {e}"
+        _invalidate()
+        return f"写剪贴板失败: {e}"
+    if "已写入" not in r:
+        return f"⛔ {r}（剪贴板没写入）"
+    return f"{r}（{len(text)} 字），到目标输入框长按选「粘贴」"
+
+
+@mcp.tool(name="paste_into")
+@_leased
+def ios_paste_into(text: str, x: float, y: float) -> str:
+    """把文本一步粘贴进 (x, y) 处的输入框：写剪贴板 → 回原 App → 点一下 → 长按 → 点「粘贴」。
+
+    Flutter/WebView 的输入框写不进中文（setValue 会卡死 WDA），但支持系统「粘贴」菜单，
+    这是目前唯一能自动填中文的路子。
+    """
+    text = pol.resolve_alias(text) if text else text
+    why = _guard(kind="input", text=text)
+    if why:
+        return why
+    fg = _foreground().get("bundleId", "")
+    try:
+        r = _fill_clipboard(text)
+    except Exception as e:
+        _invalidate()
+        return f"写剪贴板失败: {e}"
+    if "已写入" not in r:
+        return f"⛔ {r}（剪贴板没写入）"
+    if fg and "mobilenotes" not in fg:
+        _req("POST", "/wda/apps/launch", json={"bundleId": fg}, timeout=30)
+        time.sleep(3.0)
+    _tap_xy(x, y)
+    time.sleep(0.9)
+    _press_xy(x, y, 1100)
+    time.sleep(1.2)
+    if not _menu_click("粘贴"):
+        return "⛔ 没弹出「粘贴」菜单，这个输入框可能不支持系统菜单"
+    return f"已粘贴 {len(text)} 字"
 
 
 @mcp.tool(name="launch")
