@@ -309,91 +309,152 @@ def _press_xy(x: float, y: float, ms: int = 900):
     _invalidate()
 
 
-def _menu_click(text: str, tries: int = 4) -> bool:
-    """点系统编辑菜单里的一项（菜单在浮层里，按坐标点最稳）。"""
+def _menu_click(text: str, tries: int = 5, gap: float = 0.2, settle: float = 0.35) -> bool:
+    """点系统编辑菜单里的一项。
+
+    用 predicate 查元素（约 0.18s）比拉整棵界面树（约 1s）快得多；
+    settle 是等菜单弹出的动画落定，点太早会落空。
+    """
+    if settle:
+        time.sleep(settle)
     for _ in range(tries):
-        try:
-            root = ET.fromstring(_source(force=True))
-        except Exception:
-            time.sleep(0.4)
-            continue
-        for el in root.iter():
-            if el.tag != "XCUIElementTypeMenuItem":
-                continue
-            nm = (el.get("name") or el.get("label") or "").strip()
-            if nm != text:
-                continue
+        eid = _find(text)
+        if eid:
             try:
-                x = float(el.get("x", 0) or 0)
-                y = float(el.get("y", 0) or 0)
-                w = float(el.get("width", 0) or 0)
-                h = float(el.get("height", 0) or 0)
-            except ValueError:
-                continue
-            _tap_xy(x + w / 2, y + h / 2)
-            return True
-        time.sleep(0.5)
+                r = _req("GET", f"/element/{eid}/rect", timeout=15)
+            except Exception:
+                r = None
+            if r:
+                _tap_xy(r["x"] + r["width"] / 2, r["y"] + r["height"] / 2)
+                return True
+        time.sleep(gap)
     return False
 
 
-def _scratch_note() -> tuple[str, float, float] | None:
-    """打开备忘录里的中转笔记，返回 (元素 id, 正文中心 x, 正文中心 y)。"""
-    _req("POST", "/wda/apps/launch", json={"bundleId": "com.apple.mobilenotes"}, timeout=30)
-    time.sleep(2.5)
-    for _ in range(3):
+def _textview_at(x: float, y: float) -> str | None:
+    """(x, y) 落在哪个输入框里，返回它的当前文本（取面积最小的那个）。"""
+    try:
+        root = ET.fromstring(_source(force=True))
+    except Exception:
+        return None
+    best = None
+    for el in root.iter("XCUIElementTypeTextView"):
         try:
-            els = _req("POST", "/elements",
-                       json={"using": "class name", "value": "XCUIElementTypeTextView"},
-                       timeout=25) or []
+            ex, ey = float(el.get("x", 0) or 0), float(el.get("y", 0) or 0)
+            ew, eh = float(el.get("width", 0) or 0), float(el.get("height", 0) or 0)
+        except ValueError:
+            continue
+        if ex <= x <= ex + ew and ey <= y <= ey + eh:
+            area = ew * eh
+            if best is None or area < best[0]:
+                best = (area, el.get("value") or "")
+    return best[1] if best else None
+
+
+def _wait_fg(bundle: str, timeout: float = 6.0) -> bool:
+    """等某个 App 到前台。比固定 sleep 快，也不会等过头。"""
+    global _fg_cache
+    t0 = time.time()
+    while time.time() - t0 < timeout:
+        _fg_cache = None
+        if _foreground().get("bundleId") == bundle:
+            return True
+        time.sleep(0.2)
+    return False
+
+
+def _note_body() -> tuple[str, float, float, float, float, str] | None:
+    """备忘录正文：(元素 id, x, y, 宽, 高, 当前文本)。"""
+    try:
+        els = _req("POST", "/elements",
+                   json={"using": "class name", "value": "XCUIElementTypeTextView"},
+                   timeout=20) or []
+    except Exception:
+        els = []
+    for e in els:
+        try:
+            r = _req("GET", f"/element/{e['ELEMENT']}/rect", timeout=15)
         except Exception:
-            els = []
-        for e in els:
+            continue
+        if float(r.get("width", 0)) >= 380 and float(r.get("height", 0)) >= 300:
             try:
-                r = _req("GET", f"/element/{e['ELEMENT']}/rect", timeout=20)
+                v = _req("GET", f"/element/{e['ELEMENT']}/attribute/value", timeout=15)
             except Exception:
-                continue
-            if float(r.get("width", 0)) >= 380 and float(r.get("height", 0)) >= 300:
-                return (e["ELEMENT"],
-                        float(r["x"]) + float(r["width"]) / 2,
-                        float(r["y"]) + float(r["height"]) / 2)
-        # 不在编辑页，找“新建备忘录”
-        c = _center_from_cache("新建") or _center_from_cache("Compose") or _center_from_cache("新备忘录")
-        if not c:
-            break
-        _tap_xy(*c)
-        time.sleep(2.0)
+                v = ""
+            return (e["ELEMENT"], float(r["x"]), float(r["y"]),
+                    float(r["width"]), float(r["height"]), v or "")
     return None
+
+
+def _long_press_menu(x: float, y: float, item: str, rounds: int = 5) -> bool:
+    """长按 (x, y) 直到菜单里出现 item 并点掉它。
+
+    WDA 的第一次长按经常被系统吃掉，第二次才生效，所以连按；
+    中间不要点屏幕，点了会把这个状态重置掉。
+    """
+    for _ in range(rounds):
+        _press_xy(x, y, 900)
+        if _menu_click(item, tries=2, gap=0.15, settle=0.3):
+            return True
+        time.sleep(0.2)
+    return False
+
+
+def _select_all(mx: float, my: float) -> bool:
+    """在备忘录里「全选」。
+
+    长按右侧页边距会弹「选择 / 全选 / 粘贴」，跟文本多长无关；
+    按在文字上则只会选中一个词。
+    """
+    return _long_press_menu(mx, my, "全选")
 
 
 def _fill_clipboard(text: str) -> str:
     """借备忘录把文本塞进系统剪贴板：写入 → 全选 → 拷贝。"""
-    note = _scratch_note()
-    if not note:
+    _req("POST", "/wda/apps/launch", json={"bundleId": "com.apple.mobilenotes"}, timeout=30)
+    if not _wait_fg("com.apple.mobilenotes", 6):
+        return "备忘录没切到前台"
+    body = None
+    for _ in range(4):
+        body = _note_body()
+        if body:
+            break
+        c = (_center_from_cache("新建") or _center_from_cache("Compose")
+             or _center_from_cache("新备忘录"))
+        if not c:
+            break
+        _tap_xy(*c)
+        time.sleep(1.2)
+    if not body:
         return "打不开备忘录中转页"
-    eid, cx, cy = note
-    _tap_xy(cx, cy)
-    time.sleep(0.8)
-    _press_xy(cx, cy, 1100)
-    time.sleep(1.1)
-    if not _menu_click("全选"):
-        return "备忘录里没弹出「全选」菜单"
-    time.sleep(0.8)
+    eid, bx, by, bw, bh, old = body
+    # 右侧页边距：长按不会选中词，直接弹「选择 / 全选 / 粘贴」，跟文本多长无关
+    mx, my = bx + bw - 12, by + bh / 2
+    if old.strip():
+        # 有旧内容：先全选，下面 setValue 会覆盖选区
+        if not _select_all(mx, my):
+            return "备忘录里没弹出「全选」菜单"
     try:
         _req("POST", f"/element/{eid}/value",
-             json={"text": text, "value": list(text)}, timeout=15)
+             json={"text": text, "value": list(text)}, timeout=25)
     except Exception as e:
         _invalidate()
         return f"写入中转笔记失败: {e}"
     _invalidate()
-    time.sleep(1.0)
-    _press_xy(cx, cy, 1100)
-    time.sleep(1.1)
-    if not _menu_click("全选"):
+    if not _select_all(mx, my):
         return "选中新文本失败"
-    time.sleep(0.8)
-    if not _menu_click("拷贝"):
+    if not _menu_click("拷贝", tries=6, settle=0.4):
         return "没找到「拷贝」菜单"
-    time.sleep(0.5)
+    time.sleep(0.25)
+    # 拷完顺手清空笔记：下一轮省掉一次「全选」
+    try:
+        k = _find("delete")
+        if k:
+            r = _req("GET", f"/element/{k}/rect", timeout=15)
+            _tap_xy(r["x"] + r["width"] / 2, r["y"] + r["height"] / 2)
+    except Exception:
+        pass
+    time.sleep(0.2)
     return "已写入剪贴板"
 
 
@@ -684,23 +745,38 @@ def ios_paste_into(text: str, x: float, y: float) -> str:
     if why:
         return why
     fg = _foreground().get("bundleId", "")
-    try:
-        r = _fill_clipboard(text)
-    except Exception as e:
+    tail = text.strip()[-20:]
+    last = "?"
+    for attempt in range(2):
+        try:
+            r = _fill_clipboard(text)
+        except Exception as e:
+            _invalidate()
+            return f"写剪贴板失败: {e}"
+        if "已写入" not in r:
+            last = r
+            continue
+        if fg and "mobilenotes" not in fg:
+            _req("POST", "/wda/apps/launch", json={"bundleId": fg}, timeout=30)
+            _wait_fg(fg, 6)
+            time.sleep(0.4)
+        _tap_xy(x, y)
+        time.sleep(0.2)
+        if not _long_press_menu(x, y, "粘贴"):
+            last = "没弹出「粘贴」菜单"
+            continue
+        time.sleep(0.4)
+        got = _textview_at(x, y)
+        if got is None:
+            return f"已粘贴 {len(text)} 字（这个输入框读不到内容，没校验）"
+        if tail and tail in got:
+            return f"已粘贴 {len(text)} 字"
+        if len(got) >= 500:
+            # WDA 读超长输入框会截断到 512 字，没法严格比对
+            return f"已粘贴 {len(text)} 字（输入框太长读不全，未严格校验）"
+        last = f"粘贴后内容对不上（框里 {len(got)} 字）"
         _invalidate()
-        return f"写剪贴板失败: {e}"
-    if "已写入" not in r:
-        return f"⛔ {r}（剪贴板没写入）"
-    if fg and "mobilenotes" not in fg:
-        _req("POST", "/wda/apps/launch", json={"bundleId": fg}, timeout=30)
-        time.sleep(3.0)
-    _tap_xy(x, y)
-    time.sleep(0.9)
-    _press_xy(x, y, 1100)
-    time.sleep(1.2)
-    if not _menu_click("粘贴"):
-        return "⛔ 没弹出「粘贴」菜单，这个输入框可能不支持系统菜单"
-    return f"已粘贴 {len(text)} 字"
+    return f"⛔ 粘贴失败：{last}（重试过一次）"
 
 
 @mcp.tool(name="launch")
