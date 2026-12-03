@@ -239,7 +239,7 @@ def ios_status() -> str:
 @mcp.tool(name="screen")
 def ios_screen() -> Image:
     """截取当前屏幕。返回图片的坐标就是点击坐标（逻辑点）。"""
-    why = _guard()
+    why = _guard(kind="view")
     if why:
         raise RuntimeError(why)
     b64 = _req("GET", "/screenshot")
@@ -249,7 +249,7 @@ def ios_screen() -> Image:
 @mcp.tool(name="elements")
 def ios_elements(visible_only: bool = True, limit: int = 60) -> str:
     """列出界面元素：序号 | 类型 | 文字 | 中心坐标。1.5 秒内重复调用走缓存。"""
-    why = _guard()
+    why = _guard(kind="view")
     if why:
         return why
     root = ET.fromstring(_source())
@@ -497,3 +497,4 @@ def ios_policy() -> str:
 
 if __name__ == "__main__":
     mcp.run()
+
