@@ -92,6 +92,14 @@ def allow_secure_text() -> bool:
     return bool(_load().get("allow_secure_text_input"))
 
 
+def is_owner(name: str) -> bool:
+    """是不是主人自己的账号（不受回复预算限制）。"""
+    for o in (_load().get("owner_contacts") or []):
+        if o and (o in (name or "") or (name or "") in o):
+            return True
+    return False
+
+
 def resolve_alias(text: str) -> str:
     """把好记的别名换成真实元素名（收藏表情是哈希文件名）。"""
     if not text:

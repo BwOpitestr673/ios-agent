@@ -109,6 +109,29 @@ def _invalidate():
 
 # ---------------- 访问策略 ----------------
 import policy as pol  # noqa: E402
+import budget  # noqa: E402
+
+
+def _chat_partner() -> str | None:
+    """在 QQ 聊天页时返回对方名字，否则 None。"""
+    try:
+        xml = _source()
+        if "聊天设置" not in xml:
+            return None
+        root = ET.fromstring(xml)
+    except Exception:
+        return None
+    for el in root.iter("XCUIElementTypeStaticText"):
+        try:
+            x = float(el.get("x", 0)); y = float(el.get("y", 999))
+            w = float(el.get("width", 0))
+        except ValueError:
+            continue
+        if 40 <= y <= 95 and x > 45 and w > 0:
+            nm = (el.get("name") or "").strip()
+            if nm and "C2CAIOChat" not in nm:
+                return nm
+    return None
 
 
 def _foreground() -> dict:
@@ -163,6 +186,12 @@ def _guard(kind: str = "action", text: str = "") -> str | None:
             why = pol.check_input_screen(xml)
             if why:
                 return f"⛔ 已拦截：{why}。"
+            # 回复预算：非主人联系人，超限就不再发
+            if "tencent.mqq" in fg.get("bundleId", ""):
+                partner = _chat_partner()
+                if partner and not pol.is_owner(partner) and budget.blocked():
+                    return ("⛔ 今日回复额度已用完（¥%.2f），不再回复「%s」。"
+                            "如需继续，等明天重置。" % (budget.LIMIT, partner))
         if kind in ("action", "input"):
             btns = _alert_buttons()
             if btns is not None:
@@ -523,6 +552,21 @@ def ios_actions(steps: list[dict]) -> str:
             log.append(f"{i}. 失败: {e}")
             break
     return "\n".join(log)
+
+
+@mcp.tool(name="budget")
+def ios_budget() -> str:
+    """查看今日自动回复预算（非主人联系人）。"""
+    return budget.summary()
+
+
+@mcp.tool(name="budget_charge")
+def ios_budget_charge(cny: float = -1) -> str:
+    """记一次回复成本（默认按预算模块的预估单价）。回复完非主人消息后调用。"""
+    s = budget.charge(None if cny < 0 else cny)
+    return (f"已记账 ¥{(s['limit'] - s['remaining']):.2f}，"
+            f"剩余 ¥{s['remaining']:.2f}，今日 {s['replies']} 次"
+            + ("，已超限" if s["blocked"] else ""))
 
 
 @mcp.tool(name="policy")
