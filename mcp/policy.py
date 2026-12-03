@@ -163,4 +163,9 @@ def summary() -> str:
     lines.append("禁止输入的界面: " + (", ".join(p.get("sensitive_input_phrases") or []) or "（无）"))
     lines.append(f"允许向密码框输入: {allow_secure_text()}")
     lines.append(f"当前是否被临时关闭: {disabled()}")
+    cr = p.get("contact_rules") or {}
+    if cr:
+        lines.append("联系人规则:")
+        for k, v in cr.items():
+            lines.append(f"  {k} — {v}")
     return "\n".join(lines)
