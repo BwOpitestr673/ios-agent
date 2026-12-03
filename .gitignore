@@ -1,0 +1,9 @@
+artifacts/
+shots/
+logs/
+devimages/
+*.ipa
+*.dmg
+*.zip
+__pycache__/
+.venv/
