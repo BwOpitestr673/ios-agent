@@ -1,13 +1,14 @@
 """
-每日回复预算（只约束"非主人联系人"的自动回复）。
+每日回复额度：按"每个联系人每天最多回复 N 次"限流（默认 80 次）。
 
-规则：
-  - 每天 0 点自动重置（按 date 字段判断）
-  - 默认上限 2.00 元，每次回复记一个预估成本（默认 0.10 元）
-  - 超限后 blocked() 为 True，server 会拒绝往非主人会话里输入文字
+- 只约束非主人联系人
+- 0 点自动重置（按 date 判断）
+- 计数存在 budget.json，可按联系人单独查看
 
-为什么是"预估"：模型调用成本要问 OpenCode 的服务端才知道（$/次），
-在手机侧拿不到。用固定值可预测，且能保证"不会无限烧钱"。
+用法：
+    ios_budget()                  # 看所有联系人今日已用次数
+    ios_budget("忏2.0...")        # 看某个人
+    ios_budget_charge("忏2.0...") # 回完一条记一次
 """
 import json
 import os
@@ -16,8 +17,7 @@ from datetime import date
 HERE = os.path.dirname(os.path.abspath(__file__))
 PATH = os.path.join(HERE, "budget.json")
 
-LIMIT = float(os.environ.get("IOS_BUDGET_CNY", "2.0"))
-REPLY_COST = float(os.environ.get("IOS_REPLY_COST", "0.10"))
+LIMIT = int(os.environ.get("IOS_REPLY_LIMIT", "80"))
 
 
 def _load() -> dict:
@@ -27,11 +27,9 @@ def _load() -> dict:
             d = json.load(f)
     except Exception:
         d = {}
-    if d.get("date") != today:
-        d = {"date": today, "spent": 0.0, "replies": 0}
+    if d.get("date") != today or not isinstance(d.get("counts"), dict):
+        d = {"date": today, "counts": {}}
         _save(d)
-    d.setdefault("spent", 0.0)
-    d.setdefault("replies", 0)
     return d
 
 
@@ -40,35 +38,46 @@ def _save(d: dict) -> None:
         json.dump(d, f, ensure_ascii=False, indent=2)
 
 
-def status() -> dict:
+def _key(contact: str) -> str:
+    return (contact or "").strip()
+
+
+def count(contact: str) -> int:
+    return int(_load()["counts"].get(_key(contact), 0))
+
+
+def status(contact: str = "") -> dict:
     d = _load()
-    spent = float(d.get("spent", 0.0))
-    return {
-        "date": d.get("date"),
-        "spent": round(spent, 2),
-        "limit": LIMIT,
-        "remaining": round(max(LIMIT - spent, 0.0), 2),
-        "replies": int(d.get("replies", 0)),
-        "blocked": spent >= LIMIT,
-        "reply_cost": REPLY_COST,
-    }
+    if contact:
+        n = int(d["counts"].get(_key(contact), 0))
+        return {"date": d["date"], "contact": _key(contact), "used": n,
+                "limit": LIMIT, "remaining": max(LIMIT - n, 0),
+                "blocked": n >= LIMIT}
+    return {"date": d["date"], "limit": LIMIT, "counts": d["counts"]}
 
 
-def blocked() -> bool:
-    return status()["blocked"]
+def blocked(contact: str) -> bool:
+    return count(contact) >= LIMIT
 
 
-def charge(cny: float | None = None) -> dict:
+def charge(contact: str) -> dict:
     d = _load()
-    amount = REPLY_COST if cny is None else float(cny)
-    d["spent"] = round(float(d.get("spent", 0.0)) + amount, 4)
-    d["replies"] = int(d.get("replies", 0)) + 1
+    k = _key(contact)
+    d["counts"][k] = int(d["counts"].get(k, 0)) + 1
     _save(d)
-    return status()
+    return status(k)
 
 
-def summary() -> str:
+def summary(contact: str = "") -> str:
+    if contact:
+        s = status(contact)
+        flag = "已到上限，今天不再回复" if s["blocked"] else "可继续回复"
+        return (f"{s['date']} 「{s['contact']}」已回复 {s['used']}/{s['limit']} 次"
+                f"（剩余 {s['remaining']} 次，{flag}）")
     s = status()
-    flag = "已超限，停止回复" if s["blocked"] else "可继续回复"
-    return (f"今日预算 {s['date']}: 已用 ¥{s['spent']:.2f} / ¥{s['limit']:.2f}"
-            f"（剩余 ¥{s['remaining']:.2f}，{s['replies']} 次回复，{flag}）")
+    if not s["counts"]:
+        return f"{s['date']} 今天还没有回复记录（每人上限 {s['limit']} 次）"
+    lines = [f"{s['date']}（每人上限 {s['limit']} 次）"]
+    for k, v in sorted(s["counts"].items(), key=lambda x: -x[1]):
+        lines.append(f"  {k}: {v}/{s['limit']}" + ("  已满" if v >= s["limit"] else ""))
+    return "\n".join(lines)

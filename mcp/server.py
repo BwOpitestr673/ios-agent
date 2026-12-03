@@ -186,12 +186,12 @@ def _guard(kind: str = "action", text: str = "") -> str | None:
             why = pol.check_input_screen(xml)
             if why:
                 return f"⛔ 已拦截：{why}。"
-            # 回复预算：非主人联系人，超限就不再发
+            # 回复额度：非主人联系人按次数限流
             if "tencent.mqq" in fg.get("bundleId", ""):
                 partner = _chat_partner()
-                if partner and not pol.is_owner(partner) and budget.blocked():
-                    return ("⛔ 今日回复额度已用完（¥%.2f），不再回复「%s」。"
-                            "如需继续，等明天重置。" % (budget.LIMIT, partner))
+                if partner and not pol.is_owner(partner) and budget.blocked(partner):
+                    return ("⛔ 「%s」今天已回复 %d 次，达到每日上限 %d，不再回复。"
+                            % (partner, budget.count(partner), budget.LIMIT))
         if kind in ("action", "input"):
             btns = _alert_buttons()
             if btns is not None:
@@ -555,18 +555,17 @@ def ios_actions(steps: list[dict]) -> str:
 
 
 @mcp.tool(name="budget")
-def ios_budget() -> str:
-    """查看今日自动回复预算（非主人联系人）。"""
-    return budget.summary()
+def ios_budget(contact: str = "") -> str:
+    """查看今日自动回复次数（按联系人）。给 contact 只看那一个。"""
+    return budget.summary(contact)
 
 
 @mcp.tool(name="budget_charge")
-def ios_budget_charge(cny: float = -1) -> str:
-    """记一次回复成本（默认按预算模块的预估单价）。回复完非主人消息后调用。"""
-    s = budget.charge(None if cny < 0 else cny)
-    return (f"已记账 ¥{(s['limit'] - s['remaining']):.2f}，"
-            f"剩余 ¥{s['remaining']:.2f}，今日 {s['replies']} 次"
-            + ("，已超限" if s["blocked"] else ""))
+def ios_budget_charge(contact: str) -> str:
+    """记一次回复。回复完某个非主人联系人的消息后调用，contact 填对方名字。"""
+    s = budget.charge(contact)
+    tail = "，已到上限" if s["blocked"] else ""
+    return f"「{s['contact']}」今日 {s['used']}/{s['limit']} 次{tail}"
 
 
 @mcp.tool(name="policy")
