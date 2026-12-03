@@ -99,6 +99,8 @@ python -m pip install -r mcp\requirements.txt
 | `sensitive_input_phrases` | 界面出现这些词时只禁止自动输入（验证码/密码） |
 | `allow_secure_text_input` | 是否允许往密码框输入，默认 `false` |
 | `alert_safe_buttons` | 系统弹窗里只允许点这些否定项 |
+| `app_rules` | 按 App 的单独规则（`only` 白名单词 / `blocked_texts` 子串 / `blocked_exact_texts` 精确） |
+| `aliases` | 好记的名字 → 真实元素名（收藏表情是哈希文件名） |
 
 被拦截时工具会返回 `⛔ 已拦截：...`，agent 能看懂但做不到。
 临时自己调试可以 `$env:IOS_ALLOW_UNSAFE="1"` 整体关闭（别长期开着）。

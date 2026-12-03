@@ -119,7 +119,15 @@ def app_rule(bundle: str) -> dict | None:
 def check_app_action(bundle: str, text: str, kind: str = "action", xml: str = "") -> str | None:
     """App 级白名单：例如 QQ 只允许发消息给指定联系人。"""
     rule = app_rule(bundle)
-    if not rule or rule.get("mode") != "only":
+    if not rule:
+        return None
+    exact = rule.get("blocked_exact_texts") or []
+    if text and text.strip() in exact:
+        return f"该 App 禁止进入「{text.strip()}」"
+    block = rule.get("blocked_texts") or []
+    if text and any(b in text for b in block):
+        return f"该 App 禁止操作含「{next(b for b in block if b in text)}」的内容"
+    if rule.get("mode") != "only":
         return None
     allow = rule.get("allow_texts") or []
     if kind == "swipe":
