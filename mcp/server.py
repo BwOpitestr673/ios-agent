@@ -500,7 +500,7 @@ def ios_type(text: str) -> str:
         return why
     if not pol.allow_secure_text() and _secure_focused():
         return "⛔ 已拦截：当前是密码输入框，策略禁止自动输入。"
-    if all(ord(c) < 128 for c in text):
+    if all(ord(c) < 128 or 0xE000 <= ord(c) <= 0xF8FF for c in text):
         _req("POST", "/wda/keys", json={"value": list(text)})
         _invalidate()
         return _count_if_sent(text, f"已输入 {len(text)} 个字符（HID）")
