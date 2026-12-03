@@ -33,8 +33,8 @@ mcp = FastMCP(
         "（游戏、画布、视频）时才用，因为它更慢也更耗 token。"
         "连续多步用 ios_actions 一次下发；等界面变化用 ios_wait_for 而不是盲目 sleep。"
         "往 Flutter/WebView 输入框填中文：直接 ios_type 会被拒绝（setValue 会把 WDA 卡死），"
-        "改用 ios_paste_into(text, x, y)，它走系统「粘贴」菜单，一次调用搞定；"
-        "只想先写剪贴板再用 ios_paste，但两者都要 6–10 秒。"
+        "改用 ios_paste_into(text)，它会自己找输入框、写剪贴板、用系统「粘贴」菜单贴进去；"
+        "大约 15 秒，不用先 ios_elements 拿坐标。"
     ),
 )
 
@@ -42,6 +42,7 @@ _http = requests.Session()
 _sess: str | None = None
 _cache: tuple[float, str] | None = None
 _fg_cache: tuple[float, dict] | None = None
+_guard_xml: tuple[float, str] | None = None
 _last_used = 0.0
 
 
@@ -114,9 +115,10 @@ def _source(force: bool = False) -> str:
 
 
 def _invalidate():
-    global _cache, _fg_cache
+    global _cache, _fg_cache, _guard_xml
     _cache = None
     _fg_cache = None
+    _guard_xml = None
 
 
 # ---------------- 访问策略 ----------------
@@ -207,6 +209,7 @@ def _alert_buttons() -> list[str] | None:
 
 def _guard(kind: str = "action", text: str = "") -> str | None:
     """返回拒绝原因；None 表示放行。kind 决定检查强度。"""
+    global _guard_xml
     if pol.disabled():
         return None
     if kind in ("action", "input", "longpress") and pause.paused():
@@ -221,6 +224,7 @@ def _guard(kind: str = "action", text: str = "") -> str | None:
             return f"⛔ 已拦截：{why}。"
     try:
         xml = _source()
+        _guard_xml = (time.time(), xml)      # 给同一轮后续步骤复用，省一次 1.4 秒的树读取
         why = pol.check_screen(xml)
         if why:
             return f"⛔ 已拦截：{why}。"
@@ -297,15 +301,25 @@ def _tap_xy(x: float, y: float):
 
 
 def _press_xy(x: float, y: float, ms: int = 900):
-    """在 (x, y) 按住 ms 毫秒。"""
-    _req("POST", "/actions", json={"actions": [{
-        "type": "pointer", "id": "finger1", "parameters": {"pointerType": "touch"},
-        "actions": [
-            {"type": "pointerMove", "duration": 0, "x": int(x), "y": int(y)},
-            {"type": "pointerDown", "button": 0},
-            {"type": "pause", "duration": int(ms)},
-            {"type": "pointerUp", "button": 0},
-        ]}]})
+    """在 (x, y) 按住 ms 毫秒。
+
+    用 WDA 自带的 touchAndHold：实测每次都生效。
+    早先用 W3C /actions 手搓按压，第一次长按必被系统吃掉，
+    害得每个菜单都要重按一遍（多花 1 秒多，还容易点空）。
+    """
+    try:
+        _req("POST", "/wda/touchAndHold",
+             json={"x": int(x), "y": int(y), "duration": round(ms / 1000.0, 2)},
+             timeout=20)
+    except Exception:
+        _req("POST", "/actions", json={"actions": [{
+            "type": "pointer", "id": "finger1", "parameters": {"pointerType": "touch"},
+            "actions": [
+                {"type": "pointerMove", "duration": 0, "x": int(x), "y": int(y)},
+                {"type": "pointerDown", "button": 0},
+                {"type": "pause", "duration": int(ms)},
+                {"type": "pointerUp", "button": 0},
+            ]}]})
     _invalidate()
 
 
@@ -329,6 +343,62 @@ def _menu_click(text: str, tries: int = 5, gap: float = 0.2, settle: float = 0.3
                 return True
         time.sleep(gap)
     return False
+
+
+def _find_input_box() -> tuple[float, float] | None:
+    """在当前界面里找输入框的中心点。
+
+    优先认占位符（「发消息」「说点什么」…），其次取最靠下、
+    高度不像整页文本的那个输入控件。省掉模型每次先拉元素树的开销。
+    """
+    try:
+        # 同一轮里 guard 刚读过树，直接复用，省一次 1.4 秒
+        if _guard_xml and time.time() - _guard_xml[0] < 10:
+            root = ET.fromstring(_guard_xml[1])
+        else:
+            root = ET.fromstring(_source())
+    except Exception:
+        return None
+
+    def center(el):
+        try:
+            x = float(el.get("x", 0) or 0)
+            y = float(el.get("y", 0) or 0)
+            w = float(el.get("width", 0) or 0)
+            h = float(el.get("height", 0) or 0)
+        except ValueError:
+            return None
+        return (x + w / 2, y + h / 2) if w > 0 and h > 0 else None
+    PH = ("发消息", "说点什么", "输入消息", "发送消息", "问点什么", "Message")
+    for el in root.iter():
+        if el.tag not in ("XCUIElementTypeStaticText", "XCUIElementTypeOther",
+                          "XCUIElementTypeTextView", "XCUIElementTypeTextField"):
+            continue
+        nm = (el.get("name") or el.get("label") or el.get("value") or "")
+        if not nm or len(nm) > 20:
+            continue
+        if any(p in nm for p in PH):
+            c = center(el)
+            if c:
+                return c
+
+    best = None
+    for el in root.iter():
+        if el.tag not in ("XCUIElementTypeTextView", "XCUIElementTypeTextField",
+                          "XCUIElementTypeSearchField"):
+            continue
+        try:
+            y = float(el.get("y", 0) or 0)
+            w = float(el.get("width", 0) or 0)
+            h = float(el.get("height", 0) or 0)
+        except ValueError:
+            continue
+        if w < 120 or h < 18 or h > 320:
+            continue          # 整页正文、长消息气泡之类不算输入框
+        c = center(el)
+        if c and (best is None or y > best[0]):
+            best = (y, c)
+    return best[1] if best else None
 
 
 def _textview_at(x: float, y: float) -> str | None:
@@ -734,8 +804,11 @@ def ios_paste(text: str) -> str:
 
 @mcp.tool(name="paste_into")
 @_leased
-def ios_paste_into(text: str, x: float, y: float) -> str:
-    """把文本一步粘贴进 (x, y) 处的输入框：写剪贴板 → 回原 App → 点一下 → 长按 → 点「粘贴」。
+def ios_paste_into(text: str, x: float = -1, y: float = -1) -> str:
+    """把文本一步粘贴进输入框：写剪贴板 → 回原 App → 点一下 → 长按 → 点「粘贴」。
+
+    不给 x/y 时自动找输入框（优先占位符「发消息」，其次最靠下的输入控件），
+    这样不用先 ios_elements 拿坐标，省一次往返和一棵元素树。
 
     Flutter/WebView 的输入框写不进中文（setValue 会卡死 WDA），但支持系统「粘贴」菜单，
     这是目前唯一能自动填中文的路子。
@@ -744,6 +817,11 @@ def ios_paste_into(text: str, x: float, y: float) -> str:
     why = _guard(kind="input", text=text)
     if why:
         return why
+    if x < 0 or y < 0:
+        pos = _find_input_box()
+        if not pos:
+            return "⛔ 没找到输入框。先 ios_elements 看一眼，再传 x/y。"
+        x, y = pos
     fg = _foreground().get("bundleId", "")
     tail = text.strip()[-20:]
     last = "?"
