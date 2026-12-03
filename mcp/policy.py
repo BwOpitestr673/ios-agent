@@ -92,6 +92,16 @@ def allow_secure_text() -> bool:
     return bool(_load().get("allow_secure_text_input"))
 
 
+def resolve_alias(text: str) -> str:
+    """把好记的别名换成真实元素名（收藏表情是哈希文件名）。"""
+    if not text:
+        return text
+    for k, v in (_load().get("aliases") or {}).items():
+        if k in text:
+            return v
+    return text
+
+
 def alert_safe_buttons() -> list[str]:
     return _load().get("alert_safe_buttons") or []
 

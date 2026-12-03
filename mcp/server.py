@@ -281,6 +281,7 @@ def ios_elements(visible_only: bool = True, limit: int = 60) -> str:
 @mcp.tool(name="tap")
 def ios_tap(text: str = "", x: float = -1, y: float = -1, index: int = 1) -> str:
     """点击。给 text 按文字找，否则用 x/y 坐标。"""
+    text = pol.resolve_alias(text)
     why = _guard(text=text if isinstance(text, str) else "")
     if why:
         return why

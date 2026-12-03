@@ -77,10 +77,14 @@
     "com.tencent.mqq": {
       "mode": "only",
       "allow_texts": ["🐟145†0r", "发送", "返回", "消息", "取消", "表情", "发消息", "添加到表情"],
-      "panel_markers": ["最近使用", "超级表情"],
+      "panel_markers": ["最近使用", "超级表情", "收藏表情管理入口", "群聊表情入口"],
       "panel_block_texts": ["语音", "照片", "拍摄", "红包", "更多功能", "相册", "文件", "通话"],
       "note": "QQ 只允许给唯一联系人发消息，其余入口（频道/联系人/动态/钱包/空间/通话）全部拦"
     }
+  },
+
+  "aliases": {
+    "橘色狗": "BB671D09E113CB8E71EBA62A4D938DF3.png"
   },
 
   "allow_secure_text_input": false,
