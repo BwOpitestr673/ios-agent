@@ -7,3 +7,4 @@ devimages/
 *.zip
 __pycache__/
 .venv/
+mcp/.session

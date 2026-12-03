@@ -4,7 +4,7 @@
     用法: .\scripts\check.ps1
 #>
 param(
-    [string]$Udid       = '00008101000D29C41151003A',
+    [string]$Udid       = '00008101-000D29C41151003A',
     [string]$GoIosRoot  = 'D:\tools\ios',
     [string]$SideRoot   = 'D:\sideloadly',
     [int]$Port          = 8100

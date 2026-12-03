@@ -4,7 +4,7 @@
           .\scripts\shoot.ps1 -Open     # 截完直接打开
 #>
 param(
-    [string]$Udid      = '00008101000D29C41151003A',
+    [string]$Udid      = '00008101-000D29C41151003A',
     [string]$GoIosRoot = 'D:\tools\ios',
     [string]$OutFile,
     [switch]$Open

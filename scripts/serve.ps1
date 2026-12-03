@@ -5,7 +5,7 @@
     注意：手机重启后必须重新跑一次（DDI 是会话级的）。
 #>
 param(
-    [string]$Udid      = '00008101000D29C41151003A',
+    [string]$Udid      = '00008101-000D29C41151003A',
     [string]$BundleId  = 'com.facebook.WebDriverAgentRunner.xctrunner',
     [string]$GoIosRoot = 'D:\tools\ios',
     [int]$Port         = 8100,

@@ -13,90 +13,105 @@ iPhone ──USB──> go-ios ──> WebDriverAgent(8100) ──> agent
 | --- | --- |
 | `go-ios` | 和手机通信的总线：装包、挂镜像、拉起 WDA、转发端口 |
 | `WebDriverAgent` | 装在手机上的"手和眼"，听 8100 端口 |
-| `pymobiledevice3` | 排障手电筒：不依赖 WDA 的截图、syslog、文件 |
+| `pymobiledevice3` | 排障手电筒：不依赖 WDA 的截图、日志、文件 |
 | `Sideloadly` | 给 WDA 签名（免费 Apple ID，7 天有效期） |
+| `mcp/server.py` | 把这些能力包装成 MCP 工具给 agent 用 |
 
-## 一次性配置
+## 这台机器的实际状态
 
-### 1. 编译 ipa（GitHub Actions）
-
-推送到 `main` 后自动跑，或手动：
-
-> 仓库页 → **Actions** → `build-wda` → **Run workflow**
-
-跑完在运行页面底部 **Artifacts** 下载 `WebDriverAgent-ipa`，解压得到
-`WebDriverAgentRunner.ipa`，放进本仓库的 `artifacts\` 目录。
-
-### 2. 签名安装（Sideloadly）
-
-1. 打开 `D:\sideloadly\sideloadly.exe`
-2. 把 `artifacts\WebDriverAgentRunner.ipa` 拖进窗口
-3. 填 Apple ID 和密码 → 输入 6 位验证码
-4. **Start**，等手机桌面出现 `WebDriverAgent` 图标
-
-Sideloadly 可能改写 bundle id。装完查一下真实值：
-
-```powershell
-D:\tools\ios\ios.exe apps
+```
+设备      iPhonesgl / iPhone13,2 / iOS 15.4.1 (19E258)
+UDID      00008101-000D29C41151003A
+WDA id    com.facebook.WebDriverAgentRunner.xctrunner.Q2C9U5CQWJ
 ```
 
-找到 `WebDriverAgent`，把它的 bundle identifier 记下来。
+Sideloadly 会在原 bundle id 后面追加开发者团队 ID，**换机器或重签后这个值会变**，
+用 `ios apps` 重新查（见下方"排障"）。
 
-### 3. 验证
+## 日常启动
 
 ```powershell
+# 起链路：挂镜像 + 拉 WDA + 转发 8100
+.\scripts\serve.ps1 -BundleId com.facebook.WebDriverAgentRunner.xctrunner.Q2C9U5CQWJ
+
+# 检查
 .\scripts\check.ps1
-.\scripts\serve.ps1 -BundleId <上一步的 id>
+
+# 不开 WDA 直接截图（排障用）
+.\scripts\shoot.ps1 -Open
 ```
 
-`serve.ps1` 打出 `WDA 就绪: http://127.0.0.1:8100` 就成了。
+`serve.ps1` 打印 `WDA 就绪: http://127.0.0.1:8100` 就成了。
+
+**手机重启后必须重跑 `serve.ps1`**（开发者镜像是会话级的）。
+
+## 接 agent（MCP）
+
+```powershell
+python -m pip install -r mcp\requirements.txt
+```
+
+在 MCP 客户端里注册（OpenCode 为例，`opencode.json`）：
+
+```json
+{
+  "mcp": {
+    "ios": {
+      "type": "local",
+      "command": ["python", "D:\\杂物间\\ios-agent\\mcp\\server.py"],
+      "enabled": true
+    }
+  }
+}
+```
+
+工具一览：
+
+| 工具 | 作用 |
+| --- | --- |
+| `ios_status` | WDA 是否在线 |
+| `ios_screen` | 截图（图片坐标 = 点击坐标） |
+| `ios_elements` | 列出带文字的控件和中心坐标 |
+| `ios_tap` | 按文字或坐标点击 |
+| `ios_swipe` | 滑动 |
+| `ios_type` | 输入（ASCII） |
+| `ios_paste` | 写剪贴板（中文走这条 + 长按粘贴） |
+| `ios_launch` / `ios_home` / `ios_apps` | App 生命周期 |
 
 ## 每周重签（证书 7 天到期）
 
-过期表现：`serve.ps1` 起不来，或 `ios apps` 里找不到 WDA。
+症状：`serve.ps1` 起不来，或 `ios apps` 里找不到 WDA。
 
-1. Sideloadly 重新拖入同一个 ipa
-2. 再走一遍签名（同一个 Apple ID，验证码会弹到手机上）
-3. `.\scripts\serve.ps1 -BundleId <id>`
+1. 打开 `D:\sideloadly\sideloadly.exe`（管理员）
+2. 拖入 `artifacts\WebDriverAgentRunner-goios.ipa`
+3. Apple ID + 密码 + 验证码 → Start
+4. 如果提示证书数量到上限，选 **Yes** 撤销旧证书
+5. 装完去 **设置 → 通用 → VPN 与设备管理 → 信任** 你的 Apple ID
+6. `ios apps` 查新的 bundle id → 更新 `serve.ps1` 参数
 
-> 手机本身不受影响，只是 WDA 这个 App 打不开。
-
-## 日常使用
-
-```powershell
-# 截图（不需要 WDA，任何时候都能用）
-.\scripts\shoot.ps1 -Open
-
-# 起自动化链路
-.\scripts\serve.ps1 -BundleId <id>
-
-# 查状态
-.\scripts\check.ps1
-```
-
-**手机重启后必须重跑 `serve.ps1`**（开发者镜像是会话级的）。
+> 第一次安装必须手动信任开发者，否则 XCTest 拉不起来，
+> 报错是 `Request to launch ... failed (Error code: 2)`。
 
 ## 排障
 
 | 现象 | 原因 | 处理 |
 | --- | --- | --- |
-| `Starting screenshot service failed ... Developer Disk Image` | 镜像没挂 | `ios image auto`（手机解锁） |
-| `WDA 没起来` | bundle id 错 / 签名过期 / 锁屏 | 依次排查，看 `logs\wda.log` |
-| `ios apps` 里没有 WDA | 证书过期被系统清掉 | 重新 Sideloadly |
+| `InvalidHostID` | 配对记录坏了 | 手机：设置→通用→传输或还原→还原→还原位置与隐私；然后管理员删 `C:\ProgramData\Apple\Lockdown\00008101-*.plist`，重启 Apple Mobile Device Service，拔插线信任一次 |
+| `Device not found: 00008101...` | UDID 格式变了 | 用 `ios list` 看实际格式（带不带横线） |
+| `Developer Disk Image must be mounted` | 镜像没挂 | `ios image auto`（手机解锁） |
+| `Error code: 2` 拉不起 WDA | 没信任开发者 / bundle id 错 | 设置里信任；`ios apps` 查 id |
 | `No device found` | 锁屏或没信任 | 解锁、拔插一次 |
 
-## 设备信息
+### 踩过的坑（值得记住）
 
-```
-DeviceName     iPhonesgl
-ProductType    iPhone13,2   (iPhone 12)
-ProductVersion 15.4.1 (19E258)
-UDID           00008101-000D29C41151003A
-```
+- **同时开多个工具会互相踢配对**：Sideloadly、爱思、AltServer 都会写配对记录，
+  只能留一个。爱思的 `i4ToolsService` 是常驻服务，必须卸载或禁用。
+- **iTunes 和 Sideloadly 的驱动不能混装**：`Apple Mobile Device Support 20.x`
+  是"Apple 设备"App 的版本，iTunes 12.13 只认 4.2.x，混装会报"未安装必需的软件"。
+- **`mcp` 包必须 `<2`**：2.x 把 FastMCP 改名成 MCPServer 了。
 
 ## 边界
 
-- **不能**点系统弹窗之外的东西：控制中心、通知中心、锁屏界面，WDA 都碰不到。
-- **不能**在锁屏状态下操作。
-- 系统级手势（底部上滑、侧滑返回）需要用 WDA 的 `wda/*` 接口或坐标兜底。
-- 中文输入走 HID 键盘时不支持，需要走剪贴板方案（待接入 MCP 时处理）。
+- 点不到控制中心、通知中心、锁屏界面（WDA 在应用层）
+- 锁屏状态不能操作
+- 中文输入走剪贴板，不能直接 `type`
