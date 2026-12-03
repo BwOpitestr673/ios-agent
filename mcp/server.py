@@ -154,13 +154,6 @@ def _guard(kind: str = "action", text: str = "") -> str | None:
         why = pol.check_action_text(text)
         if why:
             return f"⛔ 已拦截：{why}。"
-        why = pol.check_app_action(fg.get("bundleId", ""), text, kind)
-        if why:
-            return f"⛔ 已拦截：{why}。"
-    elif kind == "action":
-        why = pol.check_app_action(fg.get("bundleId", ""), "", kind)
-        if why:
-            return f"⛔ 已拦截：{why}。"
     try:
         xml = _source()
         why = pol.check_screen(xml)
@@ -174,14 +167,15 @@ def _guard(kind: str = "action", text: str = "") -> str | None:
             btns = _alert_buttons()
             if btns is not None:
                 safe = pol.alert_safe_buttons()
-                if text and any(s in text for s in safe):
-                    pass
-                else:
+                if not (text and any(s in text for s in safe)):
                     opts = " / ".join(btns[:6]) or "（读不到按钮）"
                     return ("⛔ 检测到系统弹窗，需人工确认。"
                             f"弹窗按钮：{opts}。"
                             f"只允许点「{'」「'.join(safe[:4])}」这类否定项；"
                             "需要授权的话，请让用户手动处理。")
+        why = pol.check_app_action(fg.get("bundleId", ""), text, kind, xml) if kind in ("action", "input") else None
+        if why:
+            return f"⛔ 已拦截：{why}。"
     except Exception:
         pass
     return None

@@ -106,7 +106,7 @@ def app_rule(bundle: str) -> dict | None:
     return None
 
 
-def check_app_action(bundle: str, text: str, kind: str = "action") -> str | None:
+def check_app_action(bundle: str, text: str, kind: str = "action", xml: str = "") -> str | None:
     """App 级白名单：例如 QQ 只允许发消息给指定联系人。"""
     rule = app_rule(bundle)
     if not rule or rule.get("mode") != "only":
@@ -117,6 +117,13 @@ def check_app_action(bundle: str, text: str, kind: str = "action") -> str | None
     if not text:
         return "该 App 只允许按文字操作，坐标点击已禁用"
     if any(a in text for a in allow):
+        return None
+    # 表情面板打开时，面板里的格子放行（但仍挡掉危险入口）
+    markers = rule.get("panel_markers") or []
+    if markers and any(m in xml for m in markers):
+        block = rule.get("panel_block_texts") or []
+        if any(b in text for b in block):
+            return "表情面板里这个入口不允许"
         return None
     return f"该 App 只允许：{'、'.join(allow[:3])} 等操作"
 
