@@ -200,7 +200,9 @@ def _center_from_cache(text: str) -> tuple[float, float] | None:
     except Exception:
         return None
     for el in root.iter():
-        if text in ((el.get("name") or ""), (el.get("label") or "")):
+        nm = (el.get("name") or "")
+        lb = (el.get("label") or "")
+        if text in nm or text in lb:
             try:
                 x, y = float(el.get("x", 0)), float(el.get("y", 0))
                 w, h = float(el.get("width", 0)), float(el.get("height", 0))
@@ -297,6 +299,38 @@ def ios_tap(text: str = "", x: float = -1, y: float = -1, index: int = 1) -> str
         return "需要 text 或 x/y"
     _tap_xy(x, y)
     return f"已点击 ({x:.0f}, {y:.0f})"
+
+
+@mcp.tool(name="longpress")
+def ios_longpress(x: float = -1, y: float = -1, text: str = "", duration_ms: int = 900) -> str:
+    """长按。给 text 就按文字找，否则用坐标。用于调出上下文菜单。"""
+    why = _guard(kind="longpress")
+    if why:
+        return why
+    tx, ty = x, y
+    if text:
+        eid = _find(text)
+        if not eid:
+            c = _center_from_cache(text)
+            if not c:
+                return f"没找到「{text}」"
+            tx, ty = c
+        else:
+            r = _req("GET", f"/element/{eid}/rect")
+            tx = r["x"] + r["width"] / 2
+            ty = r["y"] + r["height"] / 2
+    if tx < 0 or ty < 0:
+        return "需要 text 或 x/y"
+    _req("POST", "/actions", json={"actions": [{
+        "type": "pointer", "id": "finger1", "parameters": {"pointerType": "touch"},
+        "actions": [
+            {"type": "pointerMove", "duration": 0, "x": int(tx), "y": int(ty)},
+            {"type": "pointerDown", "button": 0},
+            {"type": "pause", "duration": int(duration_ms)},
+            {"type": "pointerUp", "button": 0},
+        ]}]})
+    _invalidate()
+    return f"已长按 ({tx:.0f}, {ty:.0f}) {duration_ms}ms"
 
 
 @mcp.tool(name="swipe")

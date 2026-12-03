@@ -114,6 +114,9 @@ def check_app_action(bundle: str, text: str, kind: str = "action", xml: str = ""
     allow = rule.get("allow_texts") or []
     if kind == "swipe":
         return None
+    if kind == "longpress":
+        # 长按本身不产生效果，后续菜单项仍受文字白名单限制
+        return None
     if not text:
         return "该 App 只允许按文字操作，坐标点击已禁用"
     if any(a in text for a in allow):
