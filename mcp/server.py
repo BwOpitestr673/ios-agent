@@ -72,8 +72,16 @@ def _session(renew: bool = False) -> str:
 
 
 def _req(method: str, path: str, **kw) -> Any:
-    url = f"{WDA}/session/{_session()}{path}"
-    r = _http.request(method, url, timeout=kw.pop("timeout", 60), **kw)
+    timeout = kw.pop("timeout", 60)
+    r = None
+    for attempt in (0, 1):
+        sid = _session(renew=(attempt == 1))
+        r = _http.request(method, f"{WDA}/session/{sid}{path}", timeout=timeout, **kw)
+        dead = r.status_code == 404 and ("Session does not exist" in r.text or "invalid session id" in r.text)
+        if dead and attempt == 0:
+            globals()["_sess"] = None
+            continue
+        break
     if r.status_code >= 400:
         raise RuntimeError(f"{method} {path} -> {r.status_code}: {r.text[:300]}")
     try:

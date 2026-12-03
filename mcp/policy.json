@@ -1,5 +1,18 @@
 {
-  "_说明": "改这里就能调整 agent 能碰什么、不能碰什么。server 每次调用都会重新读，改完立即生效。",
+  "_说明": "mode=allowlist 时只允许白名单里的 App；denylist 时只拦黑名单。黑名单永远优先。改完立即生效。",
+
+  "mode": "allowlist",
+
+  "allowed_bundle_patterns": [
+    "com.apple.springboard",
+    "com.facebook.WebDriverAgentRunner",
+    "com.apple.Preferences",
+    "com.apple.mobilesafari",
+    "com.apple.calculator",
+    "com.apple.mobiletimer",
+    "com.apple.DocumentsApp"
+  ],
+
   "blocked_bundle_patterns": [
     "com.tencent.xin",
     "com.alipay",
@@ -13,7 +26,9 @@
     "com.apple.Passbook",
     "com.apple.Health"
   ],
+
   "blocked_bundle_exact": [],
+
   "dangerous_action_texts": [
     "抹掉所有内容和设置",
     "抹掉 iPhone",
@@ -26,6 +41,7 @@
     "订阅",
     "解除配对"
   ],
+
   "blocked_screen_phrases": [
     "输入密码",
     "支付密码",
@@ -33,6 +49,8 @@
     "双重认证",
     "抹掉所有内容"
   ],
+
   "allow_secure_text_input": false,
-  "note": "blocked_* 命中后拒绝执行；allow_secure_text_input=false 时拒绝往密码框输入"
+
+  "note": "blocked 命中直接拒绝；allowlist 模式下不在 allowed 里的 App 一律拒绝"
 }

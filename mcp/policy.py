@@ -40,7 +40,7 @@ def disabled() -> bool:
 
 
 def check_app(bundle: str, name: str = "") -> str | None:
-    """返回拒绝原因，None 表示放行。"""
+    """返回拒绝原因，None 表示放行。黑名单优先，其次才是白名单模式。"""
     if disabled():
         return None
     p = _load()
@@ -49,6 +49,11 @@ def check_app(bundle: str, name: str = "") -> str | None:
     for pat in p.get("blocked_bundle_patterns") or []:
         if re.search(pat, bundle or "", re.I):
             return f"「{name or bundle}」命中禁用规则 `{pat}`"
+    if (p.get("mode") or "denylist").lower() == "allowlist":
+        for pat in p.get("allowed_bundle_patterns") or []:
+            if re.search(pat, bundle or "", re.I):
+                return None
+        return f"「{name or bundle}」不在白名单里（当前是 allowlist 模式）"
     return None
 
 
@@ -78,10 +83,13 @@ def allow_secure_text() -> bool:
 
 def summary() -> str:
     p = _load()
-    lines = [f"策略文件: {PATH}"]
-    lines.append("禁用 App 规则: " + ", ".join(p.get("blocked_bundle_patterns") or []) or "（无）")
-    lines.append("禁用操作词: " + ", ".join(p.get("dangerous_action_texts") or []) or "（无）")
-    lines.append("敏感界面词: " + ", ".join(p.get("blocked_screen_phrases") or []) or "（无）")
+    mode = (p.get("mode") or "denylist").lower()
+    lines = [f"策略文件: {PATH}", f"模式: {mode}"]
+    if mode == "allowlist":
+        lines.append("白名单: " + (", ".join(p.get("allowed_bundle_patterns") or []) or "（空，什么都做不了）"))
+    lines.append("疏名单: " + (", ".join(p.get("blocked_bundle_patterns") or []) or "（无）"))
+    lines.append("禁用操作词: " + (", ".join(p.get("dangerous_action_texts") or []) or "（无）"))
+    lines.append("敏感界面词: " + (", ".join(p.get("blocked_screen_phrases") or []) or "（无）"))
     lines.append(f"允许向密码框输入: {allow_secure_text()}")
     lines.append(f"当前是否被临时关闭: {disabled()}")
     return "\n".join(lines)

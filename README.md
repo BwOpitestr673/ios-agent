@@ -90,6 +90,8 @@ python -m pip install -r mcp\requirements.txt
 
 | 字段 | 作用 |
 | --- | --- |
+| `mode` | `allowlist`（只放行白名单）或 `denylist` |
+| `allowed_bundle_patterns` | 白名单，只在 allowlist 模式下生效 |
 | `blocked_bundle_patterns` | 按正则禁 App（`bank` 会匹配所有银行类） |
 | `blocked_bundle_exact` | 精确禁用某个 bundle id |
 | `dangerous_action_texts` | 点击目标含这些词就拒绝（转账、支付、抹掉…） |
