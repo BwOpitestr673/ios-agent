@@ -10,7 +10,14 @@
     "com.apple.mobilesafari",
     "com.apple.calculator",
     "com.apple.mobiletimer",
-    "com.apple.DocumentsApp"
+    "com.apple.DocumentsApp",
+    "com.apple.mobilenotes",
+    "com.apple.AppStore",
+    "com.xingin.discover",
+    "com.deepseek.chat",
+    "com.microsoft.msedge",
+    "com.dianping.dpscope",
+    "cn.lanjing.cailianshe"
   ],
 
   "blocked_bundle_patterns": [

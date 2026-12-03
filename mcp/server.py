@@ -29,6 +29,7 @@ mcp = FastMCP("ios-agent")
 _http = requests.Session()
 _sess: str | None = None
 _cache: tuple[float, str] | None = None
+_fg_cache: tuple[float, dict] | None = None
 _last_used = 0.0
 
 
@@ -101,20 +102,19 @@ def _source(force: bool = False) -> str:
 
 
 def _invalidate():
-    global _cache
+    global _cache, _fg_cache
     _cache = None
+    _fg_cache = None
 
 
 # ---------------- 访问策略 ----------------
 import policy as pol  # noqa: E402
 
-_fg_cache: tuple[float, dict] | None = None
-
 
 def _foreground() -> dict:
     global _fg_cache
     now = time.time()
-    if _fg_cache and now - _fg_cache[0] < 2:
+    if _fg_cache and now - _fg_cache[0] < 1.0:
         return _fg_cache[1]
     try:
         d = _http.get(f"{WDA}/session/{_session()}/wda/activeAppInfo", timeout=10).json().get("value") or {}
