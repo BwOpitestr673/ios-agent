@@ -136,7 +136,9 @@ def check_app_action(bundle: str, text: str, kind: str = "action", xml: str = ""
         # 长按本身不产生效果，后续菜单项仍受文字白名单限制
         return None
     if not text:
-        return "该 App 只允许按文字操作，坐标点击已禁用"
+        if kind == "action":
+            return "该 App 只允许按文字操作，坐标点击已禁用"
+        return None
     if any(a in text for a in allow):
         return None
     # 表情面板打开时，面板里的格子放行（但仍挡掉危险入口）
