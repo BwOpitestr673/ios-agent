@@ -22,18 +22,30 @@ from mcp.server.fastmcp import FastMCP, Image
 WDA = os.environ.get("IOS_WDA_URL", "http://127.0.0.1:8100")
 SESSION_FILE = os.path.join(os.path.dirname(__file__), ".session")
 TTL = float(os.environ.get("IOS_SNAPSHOT_TTL", "1.5"))
+IDLE = float(os.environ.get("IOS_IDLE_TIMEOUT", "60"))
 
 mcp = FastMCP("ios-agent")
 
 _http = requests.Session()
 _sess: str | None = None
 _cache: tuple[float, str] | None = None
+_last_used = 0.0
 
 
 def _session(renew: bool = False) -> str:
-    global _sess
+    global _sess, _last_used
+    now = time.time()
+    # 空闲太久就结束会话：iOS 的“Automation Running”提示只在会话期间显示
+    if _sess and not renew and IDLE > 0 and now - _last_used > IDLE:
+        try:
+            _http.delete(f"{WDA}/session/{_sess}", timeout=4)
+        except Exception:
+            pass
+        _sess = None
     if _sess and not renew:
+        _last_used = now
         return _sess
+    _last_used = now
     if not renew and os.path.exists(SESSION_FILE):
         sid = open(SESSION_FILE).read().strip()
         try:
