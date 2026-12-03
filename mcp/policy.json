@@ -17,7 +17,10 @@
     "com.deepseek.chat",
     "com.microsoft.msedge",
     "com.dianping.dpscope",
-    "cn.lanjing.cailianshe"
+    "cn.lanjing.cailianshe",
+    "com.apple.weather",
+    "com.netease.cloudmusic",
+    "com.able-elec.WisdomTreeZs"
   ],
 
   "blocked_bundle_patterns": [
@@ -46,15 +49,21 @@
     "支付",
     "购买",
     "订阅",
-    "解除配对"
+    "解除配对",
+    "获取",
+    "安装",
+    "更新全部"
   ],
 
   "blocked_screen_phrases": [
+    "抹掉所有内容"
+  ],
+
+  "sensitive_input_phrases": [
     "输入密码",
     "支付密码",
     "验证码",
-    "双重认证",
-    "抹掉所有内容"
+    "双重认证"
   ],
 
   "allow_secure_text_input": false,

@@ -125,7 +125,7 @@ def _foreground() -> dict:
 
 
 def _guard(kind: str = "action", text: str = "") -> str | None:
-    """返回拒绝原因；None 表示放行。"""
+    """返回拒绝原因；None 表示放行。kind='input' 时额外检查验证码/密码界面。"""
     if pol.disabled():
         return None
     fg = _foreground()
@@ -137,9 +137,14 @@ def _guard(kind: str = "action", text: str = "") -> str | None:
         if why:
             return f"⛔ 已拦截：{why}。"
     try:
-        why = pol.check_screen(_source())
+        xml = _source()
+        why = pol.check_screen(xml)
         if why:
             return f"⛔ 已拦截：{why}。"
+        if kind == "input":
+            why = pol.check_input_screen(xml)
+            if why:
+                return f"⛔ 已拦截：{why}。"
     except Exception:
         pass
     return None
@@ -316,7 +321,7 @@ def _focused_element() -> str | None:
 @mcp.tool(name="type")
 def ios_type(text: str) -> str:
     """输入文本。纯 ASCII 走 HID 键盘，含中文走 setValue。"""
-    why = _guard()
+    why = _guard(kind="input")
     if why:
         return why
     if not pol.allow_secure_text() and _secure_focused():

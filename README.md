@@ -95,7 +95,8 @@ python -m pip install -r mcp\requirements.txt
 | `blocked_bundle_patterns` | 按正则禁 App（`bank` 会匹配所有银行类） |
 | `blocked_bundle_exact` | 精确禁用某个 bundle id |
 | `dangerous_action_texts` | 点击目标含这些词就拒绝（转账、支付、抹掉…） |
-| `blocked_screen_phrases` | 界面出现这些词时拒绝一切操作 |
+| `blocked_screen_phrases` | 界面出现这些词时拒绝一切操作（放破坏性内容） |
+| `sensitive_input_phrases` | 界面出现这些词时只禁止自动输入（验证码/密码） |
 | `allow_secure_text_input` | 是否允许往密码框输入，默认 `false` |
 
 被拦截时工具会返回 `⛔ 已拦截：...`，agent 能看懂但做不到。

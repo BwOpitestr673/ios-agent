@@ -67,11 +67,22 @@ def check_action_text(text: str) -> str | None:
 
 
 def check_screen(xml: str) -> str | None:
+    """整屏级拦截：只放破坏性内容，命中后一切操作停止。"""
     if disabled():
         return None
     for bad in (_load().get("blocked_screen_phrases") or []):
         if bad and bad in xml:
-            return f"当前界面出现敏感内容「{bad}」"
+            return f"当前界面出现破坏性内容「{bad}」"
+    return None
+
+
+def check_input_screen(xml: str) -> str | None:
+    """输入级拦截：界面出现验证码/密码类提示时，禁止自动输入。"""
+    if disabled():
+        return None
+    for bad in (_load().get("sensitive_input_phrases") or []):
+        if bad and bad in xml:
+            return f"当前界面涉及「{bad}」，禁止自动输入"
     return None
 
 
@@ -89,7 +100,8 @@ def summary() -> str:
         lines.append("白名单: " + (", ".join(p.get("allowed_bundle_patterns") or []) or "（空，什么都做不了）"))
     lines.append("疏名单: " + (", ".join(p.get("blocked_bundle_patterns") or []) or "（无）"))
     lines.append("禁用操作词: " + (", ".join(p.get("dangerous_action_texts") or []) or "（无）"))
-    lines.append("敏感界面词: " + (", ".join(p.get("blocked_screen_phrases") or []) or "（无）"))
+    lines.append("破坏性界面词: " + (", ".join(p.get("blocked_screen_phrases") or []) or "（无）"))
+    lines.append("禁止输入的界面: " + (", ".join(p.get("sensitive_input_phrases") or []) or "（无）"))
     lines.append(f"允许向密码框输入: {allow_secure_text()}")
     lines.append(f"当前是否被临时关闭: {disabled()}")
     return "\n".join(lines)
