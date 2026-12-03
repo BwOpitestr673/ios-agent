@@ -127,7 +127,7 @@ def _tap_xy(x: float, y: float):
     _invalidate()
 
 
-@mcp.tool()
+@mcp.tool(name="status")
 def ios_status() -> str:
     """检查 WDA 是否在线，返回设备与 WDA 版本。"""
     try:
@@ -141,14 +141,14 @@ def ios_status() -> str:
         return f"WDA 不可用: {e}"
 
 
-@mcp.tool()
+@mcp.tool(name="screen")
 def ios_screen() -> Image:
     """截取当前屏幕。返回图片的坐标就是点击坐标（逻辑点）。"""
     b64 = _req("GET", "/screenshot")
     return Image(data=base64.b64decode(b64), format="png")
 
 
-@mcp.tool()
+@mcp.tool(name="elements")
 def ios_elements(visible_only: bool = True, limit: int = 60) -> str:
     """列出界面元素：序号 | 类型 | 文字 | 中心坐标。1.5 秒内重复调用走缓存。"""
     root = ET.fromstring(_source())
@@ -174,7 +174,7 @@ def ios_elements(visible_only: bool = True, limit: int = 60) -> str:
     return "\n".join(rows) or "（没有带标签的元素，用 ios_screen 看）"
 
 
-@mcp.tool()
+@mcp.tool(name="tap")
 def ios_tap(text: str = "", x: float = -1, y: float = -1, index: int = 1) -> str:
     """点击。给 text 按文字找，否则用 x/y 坐标。"""
     if text:
@@ -194,7 +194,7 @@ def ios_tap(text: str = "", x: float = -1, y: float = -1, index: int = 1) -> str
     return f"已点击 ({x:.0f}, {y:.0f})"
 
 
-@mcp.tool()
+@mcp.tool(name="swipe")
 def ios_swipe(x1: float, y1: float, x2: float, y2: float, duration_ms: int = 250) -> str:
     """从 (x1,y1) 滑到 (x2,y2)。"""
     _req("POST", "/actions", json={"actions": [{
@@ -230,7 +230,7 @@ def _focused_element() -> str | None:
     return None
 
 
-@mcp.tool()
+@mcp.tool(name="type")
 def ios_type(text: str) -> str:
     """输入文本。纯 ASCII 走 HID 键盘，含中文走 setValue。"""
     if all(ord(c) < 128 for c in text):
@@ -258,7 +258,7 @@ def ios_type(text: str) -> str:
     return f"已写入（setValue），字段当前值: {got}"
 
 
-@mcp.tool()
+@mcp.tool(name="paste")
 def ios_paste(text: str) -> str:
     """把文本写入设备剪贴板（含中文），之后长按输入框点「粘贴」。"""
     try:
@@ -268,7 +268,7 @@ def ios_paste(text: str) -> str:
         return f"写入剪贴板失败: {e}"
 
 
-@mcp.tool()
+@mcp.tool(name="launch")
 def ios_launch(bundle_id: str) -> str:
     """启动指定 App，例如 com.apple.Preferences。"""
     _req("POST", "/wda/apps/launch", json={"bundleId": bundle_id})
@@ -276,7 +276,7 @@ def ios_launch(bundle_id: str) -> str:
     return f"已启动 {bundle_id}"
 
 
-@mcp.tool()
+@mcp.tool(name="home")
 def ios_home() -> str:
     """回到主屏幕。"""
     try:
@@ -287,7 +287,7 @@ def ios_home() -> str:
     return "已回到主屏幕"
 
 
-@mcp.tool()
+@mcp.tool(name="apps")
 def ios_apps(keyword: str = "") -> str:
     """列出设备上已安装的 App（可按关键字过滤）。"""
     active = _req("GET", "/wda/activeAppInfo", timeout=20)
@@ -304,7 +304,7 @@ def ios_apps(keyword: str = "") -> str:
     return f"当前前台: {cur}\n{body}"
 
 
-@mcp.tool()
+@mcp.tool(name="wait_for")
 def ios_wait_for(text: str, timeout: float = 10.0) -> str:
     """等到界面上出现包含 text 的文字为止（轮询），超时返回当前元素列表。"""
     deadline = time.time() + timeout
@@ -321,7 +321,7 @@ def ios_wait_for(text: str, timeout: float = 10.0) -> str:
     return f"等了 {timeout:.0f}s 没等到「{text}」\n当前界面：\n{ios_elements(limit=20)}"
 
 
-@mcp.tool()
+@mcp.tool(name="actions")
 def ios_actions(steps: list[dict]) -> str:
     """一次调用连做多步，减少来回开销。
 
