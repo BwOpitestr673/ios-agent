@@ -1,0 +1,87 @@
+"""
+访问策略：限制 agent 能碰哪些 App、哪些界面、哪些操作。
+
+规则放在 policy.json，每次调用重新读（按 mtime 判断），改完立即生效。
+设置环境变量 IOS_ALLOW_UNSAFE=1 可以临时整体关闭（自己调试时用）。
+"""
+import json
+import os
+import re
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+PATH = os.path.join(HERE, "policy.json")
+
+_mtime = None
+_pol = {}
+
+
+def _load() -> dict:
+    global _mtime, _pol
+    try:
+        m = os.path.getmtime(PATH)
+    except OSError:
+        return {}
+    if m != _mtime:
+        try:
+            with open(PATH, encoding="utf-8") as f:
+                _pol = json.load(f)
+            _mtime = m
+        except Exception:
+            pass
+    return _pol
+
+
+def rel_path() -> str:
+    return PATH
+
+
+def disabled() -> bool:
+    return os.environ.get("IOS_ALLOW_UNSAFE") == "1"
+
+
+def check_app(bundle: str, name: str = "") -> str | None:
+    """返回拒绝原因，None 表示放行。"""
+    if disabled():
+        return None
+    p = _load()
+    if bundle in (p.get("blocked_bundle_exact") or []):
+        return f"「{name or bundle}」在禁止名单里"
+    for pat in p.get("blocked_bundle_patterns") or []:
+        if re.search(pat, bundle or "", re.I):
+            return f"「{name or bundle}」命中禁用规则 `{pat}`"
+    return None
+
+
+def check_action_text(text: str) -> str | None:
+    if disabled():
+        return None
+    for bad in (_load().get("dangerous_action_texts") or []):
+        if bad and bad in (text or ""):
+            return f"操作文字里含高危词「{bad}」"
+    return None
+
+
+def check_screen(xml: str) -> str | None:
+    if disabled():
+        return None
+    for bad in (_load().get("blocked_screen_phrases") or []):
+        if bad and bad in xml:
+            return f"当前界面出现敏感内容「{bad}」"
+    return None
+
+
+def allow_secure_text() -> bool:
+    if disabled():
+        return True
+    return bool(_load().get("allow_secure_text_input"))
+
+
+def summary() -> str:
+    p = _load()
+    lines = [f"策略文件: {PATH}"]
+    lines.append("禁用 App 规则: " + ", ".join(p.get("blocked_bundle_patterns") or []) or "（无）")
+    lines.append("禁用操作词: " + ", ".join(p.get("dangerous_action_texts") or []) or "（无）")
+    lines.append("敏感界面词: " + ", ".join(p.get("blocked_screen_phrases") or []) or "（无）")
+    lines.append(f"允许向密码框输入: {allow_secure_text()}")
+    lines.append(f"当前是否被临时关闭: {disabled()}")
+    return "\n".join(lines)

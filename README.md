@@ -82,6 +82,22 @@ python -m pip install -r mcp\requirements.txt
 | `ios_launch` / `ios_home` / `ios_apps` | App 生命周期 |
 | `ios_actions` | **一次调用连做多步**，省掉来回开销 |
 | `ios_wait_for` | 等某段文字出现（比 sleep 可靠） |
+| `ios_policy` | 查看当前访问限制 |
+
+### 访问限制
+
+`mcp/policy.json` 决定 agent 能碰什么，改完立即生效（每次调用重新读）：
+
+| 字段 | 作用 |
+| --- | --- |
+| `blocked_bundle_patterns` | 按正则禁 App（`bank` 会匹配所有银行类） |
+| `blocked_bundle_exact` | 精确禁用某个 bundle id |
+| `dangerous_action_texts` | 点击目标含这些词就拒绝（转账、支付、抹掉…） |
+| `blocked_screen_phrases` | 界面出现这些词时拒绝一切操作 |
+| `allow_secure_text_input` | 是否允许往密码框输入，默认 `false` |
+
+被拦截时工具会返回 `⛔ 已拦截：...`，agent 能看懂但做不到。
+临时自己调试可以 `$env:IOS_ALLOW_UNSAFE="1"` 整体关闭（别长期开着）。
 
 ### 性能基线（iPhone 12 / USB）
 

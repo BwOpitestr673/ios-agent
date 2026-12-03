@@ -1,0 +1,38 @@
+{
+  "_说明": "改这里就能调整 agent 能碰什么、不能碰什么。server 每次调用都会重新读，改完立即生效。",
+  "blocked_bundle_patterns": [
+    "com.tencent.xin",
+    "com.alipay",
+    "com.unionpay",
+    "bank",
+    "com.apple.mobileslideshow",
+    "com.apple.MobileSMS",
+    "com.apple.mobilephone",
+    "com.apple.MobileAddressBook",
+    "com.apple.mobilemail",
+    "com.apple.Passbook",
+    "com.apple.Health"
+  ],
+  "blocked_bundle_exact": [],
+  "dangerous_action_texts": [
+    "抹掉所有内容和设置",
+    "抹掉 iPhone",
+    "删除 Apple ID",
+    "退出登录",
+    "删除账户",
+    "转账",
+    "支付",
+    "购买",
+    "订阅",
+    "解除配对"
+  ],
+  "blocked_screen_phrases": [
+    "输入密码",
+    "支付密码",
+    "验证码",
+    "双重认证",
+    "抹掉所有内容"
+  ],
+  "allow_secure_text_input": false,
+  "note": "blocked_* 命中后拒绝执行；allow_secure_text_input=false 时拒绝往密码框输入"
+}

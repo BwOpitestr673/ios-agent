@@ -97,6 +97,46 @@ def _invalidate():
     _cache = None
 
 
+# ---------------- 访问策略 ----------------
+import policy as pol  # noqa: E402
+
+_fg_cache: tuple[float, dict] | None = None
+
+
+def _foreground() -> dict:
+    global _fg_cache
+    now = time.time()
+    if _fg_cache and now - _fg_cache[0] < 2:
+        return _fg_cache[1]
+    try:
+        d = _http.get(f"{WDA}/session/{_session()}/wda/activeAppInfo", timeout=10).json().get("value") or {}
+    except Exception:
+        d = {}
+    _fg_cache = (now, d)
+    return d
+
+
+def _guard(kind: str = "action", text: str = "") -> str | None:
+    """返回拒绝原因；None 表示放行。"""
+    if pol.disabled():
+        return None
+    fg = _foreground()
+    why = pol.check_app(fg.get("bundleId", ""), fg.get("name", ""))
+    if why:
+        return f"⛔ 已拦截：当前前台 {why}。先用 ios_home 离开。"
+    if text:
+        why = pol.check_action_text(text)
+        if why:
+            return f"⛔ 已拦截：{why}。"
+    try:
+        why = pol.check_screen(_source())
+        if why:
+            return f"⛔ 已拦截：{why}。"
+    except Exception:
+        pass
+    return None
+
+
 def _find(text: str) -> str | None:
     """一次 predicate 查询同时匹配 name / label，返回元素 id。"""
     pred = f'name == "{text}" OR label == "{text}"'
@@ -156,6 +196,9 @@ def ios_status() -> str:
 @mcp.tool(name="screen")
 def ios_screen() -> Image:
     """截取当前屏幕。返回图片的坐标就是点击坐标（逻辑点）。"""
+    why = _guard()
+    if why:
+        raise RuntimeError(why)
     b64 = _req("GET", "/screenshot")
     return Image(data=base64.b64decode(b64), format="png")
 
@@ -163,6 +206,9 @@ def ios_screen() -> Image:
 @mcp.tool(name="elements")
 def ios_elements(visible_only: bool = True, limit: int = 60) -> str:
     """列出界面元素：序号 | 类型 | 文字 | 中心坐标。1.5 秒内重复调用走缓存。"""
+    why = _guard()
+    if why:
+        return why
     root = ET.fromstring(_source())
     rows, idx = [], 0
     for el in root.iter():
@@ -189,6 +235,9 @@ def ios_elements(visible_only: bool = True, limit: int = 60) -> str:
 @mcp.tool(name="tap")
 def ios_tap(text: str = "", x: float = -1, y: float = -1, index: int = 1) -> str:
     """点击。给 text 按文字找，否则用 x/y 坐标。"""
+    why = _guard(text=text if isinstance(text, str) else "")
+    if why:
+        return why
     if text:
         eid = _find(text)
         if eid:
@@ -209,6 +258,9 @@ def ios_tap(text: str = "", x: float = -1, y: float = -1, index: int = 1) -> str
 @mcp.tool(name="swipe")
 def ios_swipe(x1: float, y1: float, x2: float, y2: float, duration_ms: int = 250) -> str:
     """从 (x1,y1) 滑到 (x2,y2)。"""
+    why = _guard()
+    if why:
+        return why
     _req("POST", "/actions", json={"actions": [{
         "type": "pointer", "id": "finger1", "parameters": {"pointerType": "touch"},
         "actions": [
@@ -220,6 +272,17 @@ def ios_swipe(x1: float, y1: float, x2: float, y2: float, duration_ms: int = 250
         ]}]})
     _invalidate()
     return f"已滑动 ({x1:.0f},{y1:.0f}) -> ({x2:.0f},{y2:.0f})"
+
+
+def _secure_focused() -> bool:
+    """当前焦点是不是密码框。"""
+    try:
+        for e in ET.fromstring(_source()).iter():
+            if e.get("focused") == "true" and e.tag == "XCUIElementTypeSecureTextField":
+                return True
+    except Exception:
+        pass
+    return False
 
 
 def _focused_element() -> str | None:
@@ -245,6 +308,11 @@ def _focused_element() -> str | None:
 @mcp.tool(name="type")
 def ios_type(text: str) -> str:
     """输入文本。纯 ASCII 走 HID 键盘，含中文走 setValue。"""
+    why = _guard()
+    if why:
+        return why
+    if not pol.allow_secure_text() and _secure_focused():
+        return "⛔ 已拦截：当前是密码输入框，策略禁止自动输入。"
     if all(ord(c) < 128 for c in text):
         _req("POST", "/wda/keys", json={"value": list(text)})
         _invalidate()
@@ -283,6 +351,9 @@ def ios_paste(text: str) -> str:
 @mcp.tool(name="launch")
 def ios_launch(bundle_id: str) -> str:
     """启动指定 App，例如 com.apple.Preferences。"""
+    why = pol.check_app(bundle_id)
+    if why:
+        return f"⛔ 已拦截：{why}。"
     _req("POST", "/wda/apps/launch", json={"bundleId": bundle_id})
     _invalidate()
     return f"已启动 {bundle_id}"
@@ -373,6 +444,12 @@ def ios_actions(steps: list[dict]) -> str:
             log.append(f"{i}. 失败: {e}")
             break
     return "\n".join(log)
+
+
+@mcp.tool(name="policy")
+def ios_policy() -> str:
+    """查看当前的访问限制规则。改 mcp/policy.json 后立即生效。"""
+    return pol.summary()
 
 
 if __name__ == "__main__":
