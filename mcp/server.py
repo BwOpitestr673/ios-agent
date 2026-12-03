@@ -110,6 +110,7 @@ def _invalidate():
 # ---------------- 访问策略 ----------------
 import policy as pol  # noqa: E402
 import budget  # noqa: E402
+import pause  # noqa: E402
 
 
 def _chat_partner() -> str | None:
@@ -169,6 +170,8 @@ def _guard(kind: str = "action", text: str = "") -> str | None:
     """返回拒绝原因；None 表示放行。kind 决定检查强度。"""
     if pol.disabled():
         return None
+    if kind in ("action", "input", "longpress") and pause.paused():
+        return f"⛔ 手机已暂停操作（还剩约 {pause.remaining()} 分钟），等主人解除后再试。"
     fg = _foreground()
     why = pol.check_app(fg.get("bundleId", ""), fg.get("name", ""))
     if why:
@@ -263,7 +266,8 @@ def ios_status() -> str:
         dev = dev if isinstance(dev, str) else (dev or {}).get("name")
         return (f"ready={d.get('ready')} state={d.get('state')}\n"
                 f"WDA={d.get('build', {}).get('version')} "
-                f"iOS={d.get('os', {}).get('version')} model={dev}")
+                f"iOS={d.get('os', {}).get('version')} model={dev}\n"
+                f"暂停状态: {pause.summary()}")
     except Exception as e:
         return f"WDA 不可用: {e}"
 
@@ -585,6 +589,20 @@ def ios_budget_charge(contact: str) -> str:
     s = budget.charge(contact)
     tail = "，已到上限" if s["blocked"] else ""
     return f"「{s['contact']}」今日 {s['used']}/{s['limit']} 次{tail}"
+
+
+@mcp.tool(name="pause")
+def ios_pause(minutes: float = 30) -> str:
+    """暂停自动操作（我要自己用手机时调用）。期间读屏可用，点击/输入被拒。"""
+    pause.pause(minutes)
+    return f"已暂停 {minutes:.0f} 分钟（{pause.summary()}）"
+
+
+@mcp.tool(name="resume")
+def ios_resume() -> str:
+    """解除暂停。"""
+    pause.resume()
+    return "已解除暂停"
 
 
 @mcp.tool(name="policy")
