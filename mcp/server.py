@@ -305,6 +305,23 @@ def ios_apps(keyword: str = "") -> str:
 
 
 @mcp.tool()
+def ios_wait_for(text: str, timeout: float = 10.0) -> str:
+    """等到界面上出现包含 text 的文字为止（轮询），超时返回当前元素列表。"""
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        try:
+            root = ET.fromstring(_source(force=True))
+            for el in root.iter():
+                nm = (el.get("name") or el.get("label") or "")
+                if text in nm:
+                    return f"出现了：「{nm.strip()[:60]}」（用时 {timeout - (deadline - time.time()):.1f}s）"
+        except Exception:
+            pass
+        time.sleep(0.4)
+    return f"等了 {timeout:.0f}s 没等到「{text}」\n当前界面：\n{ios_elements(limit=20)}"
+
+
+@mcp.tool()
 def ios_actions(steps: list[dict]) -> str:
     """一次调用连做多步，减少来回开销。
 

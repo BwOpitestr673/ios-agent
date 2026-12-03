@@ -77,6 +77,21 @@ python -m pip install -r mcp\requirements.txt
 | `ios_type` | 输入（ASCII） |
 | `ios_paste` | 写剪贴板（中文走这条 + 长按粘贴） |
 | `ios_launch` / `ios_home` / `ios_apps` | App 生命周期 |
+| `ios_actions` | **一次调用连做多步**，省掉来回开销 |
+| `ios_wait_for` | 等某段文字出现（比 sleep 可靠） |
+
+### 性能基线（iPhone 12 / USB）
+
+| 操作 | 耗时 |
+| --- | --- |
+| 坐标点击 | ~160 ms |
+| 按文字点击（页内） | ~255 ms |
+| 拉界面树（冷） | ~700 ms，1.5 秒内复用缓存 |
+| 截图 | ~430 ms |
+| 启动 App | 2–5 s（等 App 起来，不是点击慢） |
+
+所以 agent 循环里**先 `ios_elements` 再批量 `ios_actions`** 最省时间；
+每一步单独调用的开销主要在模型来回，不在手机端。
 
 ## 每周重签（证书 7 天到期）
 
