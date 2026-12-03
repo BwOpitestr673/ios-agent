@@ -449,6 +449,28 @@ def _secure_focused() -> bool:
     return False
 
 
+def _focused_native() -> tuple[str, str] | None:
+    """返回 (元素id, 控件类型)。只认原生输入控件，避免把 WDA 卡死。"""
+    try:
+        xml = _source()
+        root = ET.fromstring(xml)
+    except Exception:
+        return None
+    NATIVE = {"XCUIElementTypeTextField", "XCUIElementTypeSecureTextField",
+              "XCUIElementTypeTextView", "XCUIElementTypeSearchField"}
+    for e in root.iter():
+        if e.get("focused") != "true":
+            continue
+        if e.tag not in NATIVE:
+            return None
+        nm = (e.get("name") or e.get("label") or "").strip()
+        if nm:
+            eid = _find(nm)
+            if eid:
+                return eid, e.tag
+    return None
+
+
 def _focused_element() -> str | None:
     try:
         el = _req("POST", "/element/active", timeout=8)
@@ -494,7 +516,17 @@ def ios_type(text: str) -> str:
                 break
     if not eid:
         return "页面上没有可输入的控件"
-    _req("POST", f"/element/{eid}/value", json={"text": text, "value": list(text)})
+    # 非原生输入框（Flutter/WebView）不支持 setValue，硬写会把 WDA 卡死
+    native = _focused_native()
+    if native is None:
+        return ("⛔ 当前输入框不是原生控件（可能来自 Flutter/WebView），"
+                "写中文会让 WDA 卡死，已拒绝。可改用英文输入，或 ios_paste 后手动粘贴。")
+    eid = native[0]
+    try:
+        _req("POST", f"/element/{eid}/value", json={"text": text, "value": list(text)}, timeout=8)
+    except Exception:
+        _invalidate()
+        return "⛔ 写入超时（8 秒），这个输入框可能不支持程序化输入。改用英文或手动粘贴。"
     try:
         got = _req("GET", f"/element/{eid}/attribute/value")
     except Exception:
