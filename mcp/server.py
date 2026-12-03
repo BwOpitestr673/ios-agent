@@ -111,6 +111,33 @@ def _invalidate():
 import policy as pol  # noqa: E402
 import budget  # noqa: E402
 import pause  # noqa: E402
+import lease  # noqa: E402
+import functools  # noqa: E402
+
+_depth = 0
+
+
+def _leased(fn):
+    """同一时刻只允许一个进程操作手机。返回内部自己持有则直接放行（重入）。"""
+    @functools.wraps(fn)
+    def wrapper(*a, **kw):
+        global _depth
+        if _depth > 0:
+            _depth += 1
+            try:
+                return fn(*a, **kw)
+            finally:
+                _depth -= 1
+        if not lease.acquire():
+            raise RuntimeError(
+                f"手机正被另一个会话使用（剩 {lease.remaining()} 秒），稍后再试")
+        _depth = 1
+        try:
+            return fn(*a, **kw)
+        finally:
+            _depth = 0
+            lease.release()
+    return wrapper
 
 
 def _chat_partner() -> str | None:
@@ -267,12 +294,14 @@ def ios_status() -> str:
         return (f"ready={d.get('ready')} state={d.get('state')}\n"
                 f"WDA={d.get('build', {}).get('version')} "
                 f"iOS={d.get('os', {}).get('version')} model={dev}\n"
-                f"暂停状态: {pause.summary()}")
+                f"暂停状态: {pause.summary()}\n"
+                f"租约: {lease.summary()}")
     except Exception as e:
         return f"WDA 不可用: {e}"
 
 
 @mcp.tool(name="screen")
+@_leased
 def ios_screen() -> Image:
     """截取当前屏幕。返回图片的坐标就是点击坐标（逻辑点）。"""
     why = _guard(kind="view")
@@ -283,6 +312,7 @@ def ios_screen() -> Image:
 
 
 @mcp.tool(name="elements")
+@_leased
 def ios_elements(visible_only: bool = True, limit: int = 60) -> str:
     """列出界面元素：序号 | 类型 | 文字 | 中心坐标。1.5 秒内重复调用走缓存。"""
     why = _guard(kind="view")
@@ -331,6 +361,7 @@ def _count_if_sent(text: str, result: str) -> str:
 
 
 @mcp.tool(name="tap")
+@_leased
 def ios_tap(text: str = "", x: float = -1, y: float = -1, index: int = 1) -> str:
     """点击。给 text 按文字找，否则用 x/y 坐标。"""
     text = pol.resolve_alias(text)
@@ -355,6 +386,7 @@ def ios_tap(text: str = "", x: float = -1, y: float = -1, index: int = 1) -> str
 
 
 @mcp.tool(name="longpress")
+@_leased
 def ios_longpress(x: float = -1, y: float = -1, text: str = "", duration_ms: int = 900) -> str:
     """长按。给 text 就按文字找，否则用坐标。用于调出上下文菜单。"""
     why = _guard(kind="longpress")
@@ -387,6 +419,7 @@ def ios_longpress(x: float = -1, y: float = -1, text: str = "", duration_ms: int
 
 
 @mcp.tool(name="swipe")
+@_leased
 def ios_swipe(x1: float, y1: float, x2: float, y2: float, duration_ms: int = 250) -> str:
     """从 (x1,y1) 滑到 (x2,y2)。"""
     why = _guard()
@@ -437,6 +470,7 @@ def _focused_element() -> str | None:
 
 
 @mcp.tool(name="type")
+@_leased
 def ios_type(text: str) -> str:
     """输入文本。纯 ASCII 走 HID 键盘，含中文走 setValue。"""
     why = _guard(kind="input")
@@ -470,6 +504,7 @@ def ios_type(text: str) -> str:
 
 
 @mcp.tool(name="paste")
+@_leased
 def ios_paste(text: str) -> str:
     """把文本写入设备剪贴板（含中文），之后长按输入框点「粘贴」。"""
     try:
@@ -480,6 +515,7 @@ def ios_paste(text: str) -> str:
 
 
 @mcp.tool(name="launch")
+@_leased
 def ios_launch(bundle_id: str) -> str:
     """启动指定 App，例如 com.apple.Preferences。"""
     why = pol.check_app(bundle_id)
@@ -491,6 +527,7 @@ def ios_launch(bundle_id: str) -> str:
 
 
 @mcp.tool(name="home")
+@_leased
 def ios_home() -> str:
     """回到主屏幕。"""
     try:
@@ -536,6 +573,7 @@ def ios_wait_for(text: str, timeout: float = 10.0) -> str:
 
 
 @mcp.tool(name="actions")
+@_leased
 def ios_actions(steps: list[dict]) -> str:
     """一次调用连做多步，减少来回开销。
 
