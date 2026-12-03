@@ -11,6 +11,7 @@ iPhone 控制 MCP server（走 WebDriverAgent，不需要 Mac、不需要 Appium
   - ios_actions 一次调用连做多步，省掉模型的来回开销
 """
 import base64
+import json
 import os
 import time
 import xml.etree.ElementTree as ET
@@ -24,7 +25,16 @@ SESSION_FILE = os.path.join(os.path.dirname(__file__), ".session")
 TTL = float(os.environ.get("IOS_SNAPSHOT_TTL", "1.5"))
 IDLE = float(os.environ.get("IOS_IDLE_TIMEOUT", "60"))
 
-mcp = FastMCP("ios-agent")
+mcp = FastMCP(
+    "ios-agent",
+    instructions=(
+        "操作 iPhone 时优先用元素而非截图：先 ios_elements 拿文字和坐标，"
+        "再 ios_tap(text=...) 点击。截图（ios_screen）只在元素树为空或纯图形界面"
+        "（游戏、画布、视频）时才用，因为它更慢也更耗 token。"
+        "连续多步用 ios_actions 一次下发；等界面变化用 ios_wait_for 而不是盲目 sleep。"
+        "遇到非原生输入框（Flutter/WebView）不要写中文，会被拒绝。"
+    ),
+)
 
 _http = requests.Session()
 _sess: str | None = None
@@ -673,6 +683,43 @@ def ios_resume() -> str:
     """解除暂停。"""
     pause.resume()
     return "已解除暂停"
+
+
+@mcp.tool(name="macros")
+def ios_macros() -> str:
+    """列出可用的宏（macros/*.json）。"""
+    d = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "macros")
+    if not os.path.isdir(d):
+        return "没有 macros 目录"
+    rows = []
+    for fn in sorted(os.listdir(d)):
+        if not fn.endswith(".json"):
+            continue
+        try:
+            with open(os.path.join(d, fn), encoding="utf-8") as f:
+                m = json.load(f)
+            rows.append(f"{fn[:-5]:24s} {m.get('description', '')}  ({len(m.get('steps', []))} 步)")
+        except Exception:
+            rows.append(f"{fn[:-5]:24s} （解析失败）")
+    return "\n".join(rows) or "（空）"
+
+
+@mcp.tool(name="macro")
+def ios_macro(name: str, text: str = "") -> str:
+    """执行一个宏。name 是 macros 目录里的文件名（不含 .json），text 会替换 @@TEXT@@。"""
+    d = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "macros")
+    path = os.path.join(d, f"{name}.json")
+    if not os.path.isfile(path):
+        return f"没找到宏「{name}」，用 ios_macros 看看有哪些"
+    with open(path, encoding="utf-8") as f:
+        m = json.load(f)
+    steps = m.get("steps", [])
+    if text:
+        steps = json.loads(json.dumps(steps).replace("@@TEXT@@", text.replace('"', '\\"')))
+    if pause.paused():
+        return f"⛔ 手机已暂停（剩 {pause.remaining()} 分钟），先 ios_resume"
+    out = ios_actions(steps)
+    return f"[宏 {name}] {m.get('description', '')}\n{out}"
 
 
 @mcp.tool(name="policy")

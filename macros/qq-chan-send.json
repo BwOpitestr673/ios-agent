@@ -1,0 +1,17 @@
+{
+  "name": "qq-chan-send",
+  "description": "给「忏」发一条消息，正文用 @@TEXT@@ 占位",
+  "steps": [
+    {"launch": "com.tencent.mqq"},
+    {"wait": 3},
+    {"tap": "忏2.0之妈妈你忘记我了吗"},
+    {"wait": 2.5},
+    {"tap": "发消息"},
+    {"wait": 1.5},
+    {"tap": "消息"},
+    {"wait": 1},
+    {"type": "@@TEXT@@"},
+    {"wait": 1},
+    {"type": "\n"}
+  ]
+}

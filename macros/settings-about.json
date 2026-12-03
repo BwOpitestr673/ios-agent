@@ -1,0 +1,12 @@
+{
+  "name": "settings-about",
+  "description": "打开设置 → 通用 → 关于本机",
+  "steps": [
+    {"launch": "com.apple.Preferences"},
+    {"wait": 1.5},
+    {"tap": "通用"},
+    {"wait": 1.2},
+    {"tap": "关于本机"},
+    {"wait": 1.2}
+  ]
+}

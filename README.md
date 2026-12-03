@@ -169,6 +169,31 @@ ios_budget("忏2.0...")           → 单个人
 
 主会话上下文已经到 60 万 token，每步都要重读一遍缓存，这是旧方案贵的原因。
 
+### 宏（常用流程一键回放）
+
+`macros/*.json` 里存步骤，`ios_macro` 一次执行完：
+
+```python
+ios_macros()                                  # 列出
+ios_macro("settings-about")                   # 设置 → 通用 → 关于本机
+ios_macro("qq-chan-send", text="到点提醒你")   # @@TEXT@@ 会被替换
+```
+
+实测 `settings-about`（6 步）6.6 秒跑完，省掉 5 次模型往返。
+
+步骤语法和 `ios_actions` 一致：`launch / tap / type / swipe / home / wait`。
+新增宏只要往 `macros/` 丢一个 json，不用重启。
+
+### 元素优先
+
+MCP 启动时会带一段 instructions，提示模型：
+
+- 先 `ios_elements` 拿文字和坐标，再 `ios_tap(text=...)`
+- 截图只在元素树为空或纯图形界面时用
+- 连续步骤用 `ios_actions`，等待用 `ios_wait_for`
+
+原因是截图一张约 1000–1500 token，元素树只有它的 1/2，而且不会有"看图猜坐标"的误差。
+
 ### 并发与租约
 
 多个会话共用一个 WDA 会话时，并发拉界面树会把 WDA 顶死（不报错，直接不响应）。
