@@ -151,18 +151,64 @@ def ios_swipe(x1: float, y1: float, x2: float, y2: float, duration_ms: int = 300
     return f"已滑动 ({x1:.0f},{y1:.0f}) -> ({x2:.0f},{y2:.0f})"
 
 
+def _focused_element() -> str | None:
+    """找当前聚焦的输入元素：先试 /element/active，失败就从源码里找 focused=true。"""
+    try:
+        el = _req("POST", "/element/active", timeout=10)
+        if isinstance(el, dict) and el.get("ELEMENT"):
+            return el["ELEMENT"]
+    except Exception:
+        pass
+    try:
+        xml = _req("GET", "/source", timeout=60)
+        for e in ET.fromstring(xml).iter():
+            if e.get("focused") == "true":
+                nm = (e.get("name") or e.get("label") or "").strip()
+                if not nm:
+                    continue
+                r = requests.post(
+                    f"{WDA}/session/{_session()}/elements",
+                    json={"using": "accessibility id", "value": nm}, timeout=20,
+                )
+                els = r.json().get("value") or []
+                if els:
+                    return els[0]["ELEMENT"]
+    except Exception:
+        pass
+    return None
+
+
 @mcp.tool()
 def ios_type(text: str) -> str:
-    """向当前焦点输入框输入文本（仅 ASCII；中文请用 ios_paste）。"""
-    _req("POST", "/wda/keys", json={"value": list(text)})
-    return f"已输入 {len(text)} 个字符"
+    """向当前焦点输入框输入文本。ASCII 走 HID 键盘，含中文则走 setValue。"""
+    if all(ord(c) < 128 for c in text):
+        _req("POST", "/wda/keys", json={"value": list(text)})
+        return f"已输入 {len(text)} 个字符（HID）"
+    eid = _focused_element()
+    if not eid:
+        for cls in ("XCUIElementTypeSearchField", "XCUIElementTypeTextField", "XCUIElementTypeTextView"):
+            try:
+                els = _req("POST", "/elements", json={"using": "class name", "value": cls}, timeout=20) or []
+            except Exception:
+                els = []
+            if els:
+                eid = els[0]["ELEMENT"]
+                break
+    if not eid:
+        return "页面上没有可输入的控件"
+    _req("POST", f"/element/{eid}/value", json={"text": text, "value": list(text)})
+    try:
+        got = _req("GET", f"/element/{eid}/attribute/value")
+    except Exception:
+        got = "(读取失败)"
+    return f"已写入（setValue），字段当前值: {got}"
 
 
 @mcp.tool()
 def ios_paste(text: str) -> str:
-    """把文本写入设备剪贴板（支持中文），之后长按输入框点「粘贴」。"""
+    """把文本写入设备剪贴板（含中文），之后长按输入框点「粘贴」。"""
     try:
-        _req("POST", "/wda/setPasteboard", json={"content": text, "contentType": "public.utf8-plain-text"}, timeout=20)
+        _req("POST", "/wda/setPasteboard", json={"content": base64.b64encode(text.encode()).decode()}, timeout=20)
         return "已写入剪贴板，长按输入框选择「粘贴」"
     except Exception as e:
         return f"写入剪贴板失败（WDA 版本不支持？）: {e}"
@@ -178,7 +224,10 @@ def ios_launch(bundle_id: str) -> str:
 @mcp.tool()
 def ios_home() -> str:
     """回到主屏幕。"""
-    _req("POST", "/wda/homescreen")
+    try:
+        _req("POST", "/wda/pressButton", json={"name": "home"})
+    except Exception:
+        _req("POST", "/wda/homescreen")
     return "已回到主屏幕"
 
 
