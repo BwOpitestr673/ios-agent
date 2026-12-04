@@ -38,6 +38,8 @@ mcp = FastMCP(
         "连续多步用 ios_actions 一次下发；等界面变化用 ios_wait_for 而不是盲目 sleep。"
         "往 Flutter/WebView 输入框填中文：直接 ios_type 会被拒绝（setValue 会把 WDA 卡死），"
         "改用 ios_paste_into(text)：自己定位输入框、写剪贴板、用系统「粘贴」菜单贴进去并读回校验。"
+        "**发消息优先用 ios_send(text)**：中英自动选路径，内部完成定位/输入/发送/校验，"
+        "默认还会等回复并把正文返回（wait=False 只发不等）。"
         "要直接发出去就加 send=True，省掉一次往返。约 15 秒，不用先 ios_elements 拿坐标。"
         "发完之后用 ios_wait_reply 等 AI 回完（会直接把回复内容返回），不要用 sleep 硬等。"
         "所有调用都超时（Read timed out）说明 WDA 卡死了，用 ios_restart 重启链路。"
@@ -399,8 +401,8 @@ def _menu_click(text: str, tries: int = 5, gap: float = 0.2, settle: float = 0.3
     return False
 
 
-def _find_input_box() -> tuple[float, float] | None:
-    """在当前界面里找输入框的中心点。
+def _input_box_rect() -> tuple[float, float, float, float] | None:
+    """当前界面输入框的矩形 (x, y, w, h)。
 
     优先认占位符（「发消息」「说点什么」…），其次取最靠下、
     高度不像整页文本的那个输入控件。省掉模型每次先拉元素树的开销。
@@ -414,7 +416,7 @@ def _find_input_box() -> tuple[float, float] | None:
     except Exception:
         return None
 
-    def center(el):
+    def rect_of(el):
         try:
             x = float(el.get("x", 0) or 0)
             y = float(el.get("y", 0) or 0)
@@ -424,12 +426,12 @@ def _find_input_box() -> tuple[float, float] | None:
             return None
         if w <= 0 or h <= 0:
             return None
-        cx, cy = x + w / 2, y + h / 2
         sw, sh = _screen_size()
         # 收起的侧边栏还在树里，坐标会跑到屏幕外（比如 x=507），必须排除
-        if not (0 <= cx <= sw and 0 <= cy <= sh):
+        if not (0 <= x + w / 2 <= sw and 0 <= y + h / 2 <= sh):
             return None
-        return (cx, cy)
+        return (x, y, w, h)
+
     PH = ("发消息", "说点什么", "输入消息", "发送消息", "问点什么", "Message")
     for el in root.iter():
         if el.tag not in ("XCUIElementTypeStaticText", "XCUIElementTypeOther",
@@ -439,9 +441,9 @@ def _find_input_box() -> tuple[float, float] | None:
         if not nm or len(nm) > 20:
             continue
         if any(p in nm for p in PH):
-            c = center(el)
-            if c:
-                return c
+            r = rect_of(el)
+            if r:
+                return r
 
     best = None
     for el in root.iter():
@@ -456,10 +458,18 @@ def _find_input_box() -> tuple[float, float] | None:
             continue
         if w < 120 or h < 18 or h > 320:
             continue          # 整页正文、长消息气泡之类不算输入框
-        c = center(el)
-        if c and (best is None or y > best[0]):
-            best = (y, c)
+        r = rect_of(el)
+        if r and (best is None or y > best[0]):
+            best = (y, r)
     return best[1] if best else None
+
+
+def _find_input_box() -> tuple[float, float] | None:
+    """输入框中心点。"""
+    r = _input_box_rect()
+    if not r:
+        return None
+    return (r[0] + r[2] / 2, r[1] + r[3] / 2)
 
 
 def _tree() -> ET.Element | None:
@@ -1024,6 +1034,10 @@ def ios_paste_into(text: str, x: float = -1, y: float = -1, send: bool = False) 
     why = _guard(kind="input", text=text)
     if why:
         return why
+    return _paste_into_body(text, x, y, send)
+
+
+def _paste_into_body(text: str, x: float, y: float, send: bool) -> str:
     fg = _foreground().get("bundleId", "")
     tail = text.strip()[-20:]
     last = "?"
@@ -1098,6 +1112,100 @@ def ios_paste_into(text: str, x: float = -1, y: float = -1, send: bool = False) 
     return f"⛔ 粘贴失败：{last}（重试过一次）"
 
 
+def _clear_field(rect) -> bool:
+    """把输入框里的残留文字清掉（全选 → 删除键）。"""
+    x, y, w, h = rect
+    if not _long_press_menu(x + w - 12, y + h / 2, "全选"):
+        return False
+    time.sleep(0.25)
+    k = _find("delete")
+    if not k:
+        return False
+    try:
+        r = _req("GET", f"/element/{k}/rect", timeout=15)
+    except Exception:
+        return False
+    _tap_xy(r["x"] + r["width"] / 2, r["y"] + r["height"] / 2)
+    time.sleep(0.35)
+    return True
+
+
+def _send_hid(text: str) -> str:
+    """ASCII 走键盘：定位 → 点开 → 验焦点 → 打字 → 点发送 → 确认框已空。
+
+    失败时**不重试发送**，只报错——重试可能把同一条消息发两遍。
+    """
+    for _ in range(3):
+        rect = _input_box_rect()
+        if not rect:
+            return "⛔ 没找到输入框"
+        cx, cy = rect[0] + rect[2] / 2, rect[1] + rect[3] / 2
+        _tap_xy(cx, cy)
+        time.sleep(0.5)
+        if not _input_ready():
+            time.sleep(0.5)
+            if not _input_ready():
+                continue                      # 键盘没起来，重来
+        if _textview_at(cx, cy):
+            _clear_field(rect)                # 有残留，先清掉，否则会拼在一起
+        try:
+            _req("POST", "/wda/keys", json={"value": list(text)}, timeout=20)
+        except Exception:
+            _invalidate()
+            return "⛔ 输入超时，WDA 可能卡死，用 ios_restart"
+        _invalidate()
+        time.sleep(0.35)
+        btn = _find_in_tree(_tree(), "发送")
+        if not btn:
+            time.sleep(0.8)
+            btn = _find_in_tree(_tree(), "发送")
+        if not btn:
+            return "⛔ 字打好了但没找到「发送」按钮（可能还在生成中，稍后再试）"
+        _tap_xy(*btn)
+        time.sleep(0.7)
+        r2 = _input_box_rect()
+        left = _textview_at(r2[0] + r2[2] / 2, r2[1] + r2[3] / 2) if r2 else ""
+        if not left:
+            return _count_if_sent("发送", f"已发送 {len(text)} 字（HID）")
+        return (f"⛔ 没发出去（框里还剩 {len(left)} 字），不重试以免发两遍。"
+                "先 ios_screen_text 看看界面")
+    return "⛔ 输入框没拿到焦点（点了 3 次键盘都没起来）"
+
+
+@mcp.tool(name="send")
+@_leased
+def ios_send(text: str, wait: bool = True, timeout: float = 120.0) -> str:
+    """发一条消息：中文自动走粘贴，英文走键盘，默认等回复并返回正文。
+
+    一次调用覆盖「定位输入框 → 输入 → 点发送 → 校验 → 等回复」，
+    不用自己拼 ios_tap / ios_type / ios_tap("发送") / ios_wait_reply。
+
+    wait=False 只发不等。
+    """
+    text = pol.resolve_alias(text) if text else text
+    if not text or not text.strip():
+        return "文本是空的"
+    why = _guard(kind="input", text=text)
+    if why:
+        return why
+    # 发送前先记下回复区指纹，否则回复来得快会被当成"本来就有"
+    base = None
+    try:
+        base = _reply_signature(_source(force=True))
+    except Exception:
+        pass
+    if all(ord(c) < 128 for c in text):
+        r = _send_hid(text)
+    else:
+        r = _paste_into_body(text, -1, -1, True)
+    if not r.startswith("已"):
+        return r
+    if not wait:
+        return r
+    time.sleep(0.3)
+    return f"{r}\n{_wait_reply_body(timeout, 2.0, 4000, base)}"
+
+
 @mcp.tool(name="screen_text")
 @_leased
 def ios_screen_text(include_hidden: bool = False, min_len: int = 2, limit: int = 120) -> str:
@@ -1155,12 +1263,18 @@ def ios_wait_reply(timeout: float = 120.0, quiet: float = 2.0, max_chars: int = 
     没有深思考的回复则靠文字稳定性判断（连续两次快照一致）。
     max_chars 控制最多返回多少字，超了会截断并注明总长度。
     """
+    return _wait_reply_body(timeout, quiet, max_chars)
+
+
+def _wait_reply_body(timeout: float, quiet: float, max_chars: int,
+                     base_sig=None) -> str:
     t0 = time.time()
     deadline = t0 + timeout
-    try:
-        base = _reply_signature(_source(force=True))
-    except Exception:
-        base = None
+    if base_sig is None:
+        try:
+            base_sig = _reply_signature(_source(force=True))
+        except Exception:
+            base_sig = None
     last_sig = None
     stable_since = None
     while time.time() < deadline:
@@ -1172,7 +1286,7 @@ def ios_wait_reply(timeout: float = 120.0, quiet: float = 2.0, max_chars: int = 
         thinking = "正在思考" in xml
         sig = _reply_signature(xml)
         now = time.time()
-        fresh = sig is not None and sig != base      # 必须出现"新"的回复，避免返回上一条
+        fresh = sig is not None and sig != base_sig   # 必须出现"新"的回复，避免返回上一条
         if not thinking and fresh and sig == last_sig:
             if stable_since is None:
                 stable_since = now

@@ -82,6 +82,7 @@ python -m pip install -r mcp\requirements.txt
 | `ios_type` | 输入（ASCII） |
 | `ios_paste` | 写剪贴板（中文，约 6–20 秒；之后长按目标框选「粘贴」） |
 | `ios_paste_into` | **一步把中文粘进输入框**（自己定位 → 粘贴 → 校验），`send=True` 顺手点发送 |
+| `ios_send` | **发一条消息（中英自动选路径）并默认等回复**，一条调用搞定 |
 | `ios_launch` / `ios_home` / `ios_apps` | App 生命周期 |
 | `ios_actions` | **一次调用连做多步**，省掉来回开销 |
 | `ios_wait_for` | 等某段文字出现（比 sleep 可靠） |
@@ -221,6 +222,33 @@ ios_screen_text(include_hidden=True)  # 连滚出屏幕但还在树里的内容
 
 坑：滚出屏幕的内容在树里标 `visible="false"`，正文和坐标都还在，
 `ios_elements` 默认会把它过滤掉——翻页后看不到内容就是这个原因。
+
+### 一条命令发消息：`ios_send`
+
+```python
+ios_send("用一句话说说清晨的街道。")     # 中文：粘贴 → 发送 → 等回复
+ios_send("One short sentence about the sea.")  # 英文：键盘 → 发送 → 等回复
+ios_send("...", wait=False)                # 只发不等
+```
+
+内部按内容自动选路径（纯 ASCII 走 HID，含中文走剪贴板），并做这些事：
+
+- 定位输入框 → 点开 → **确认键盘真的起来了**（没起来就重试，绝不盲目发 HID）
+- 框里有残留文字先**清掉**，否则新消息会接在旧的后面
+- 打字 → 找「发送」→ 点掉 → **确认框已空**才算成功
+- 失败时只报错，**不重试发送**（重试可能把同一条发两遍）
+- 默认接着 `wait_reply`，把回复正文一起返回
+
+实测：
+
+| 消息 | 总耗时 |
+| --- | --- |
+| 英文 "one short sentence about the sea" | 21.3s（含等回复 6.7s） |
+| 中文 "用一句话说说清晨的街道" | 26.8s（含等回复 7.2s） |
+| 主屏（没有输入框） | 立刻返回「没找到输入框」，不会乱点 |
+
+**残留自愈**：先在框里打 `LEFTOVER SHOULD BE CLEARED` 不发送，再 `ios_send("One word: morning or evening?")`，
+结果对话里只有后一句，残留被清掉了。
 
 ### 发消息与等回复
 
