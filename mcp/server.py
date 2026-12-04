@@ -52,6 +52,8 @@ _cache: tuple[float, str] | None = None
 _fg_cache: tuple[float, dict] | None = None
 _guard_xml: tuple[float, str] | None = None
 _SIZE: tuple[float, float] | None = None
+# 发送动作发生前的回复区指纹，供随后单独调用 wait_reply 时当基线用
+_last_send_base: tuple[float, Any] | None = None
 _last_used = 0.0
 
 
@@ -1106,6 +1108,7 @@ def _paste_into_body(text: str, x: float, y: float, send: bool) -> str:
             btn = _find_in_tree(_tree(), "发送")
         if not btn:
             return f"已粘贴 {len(text)} 字，但没找到「发送」按钮，请手动点一下"
+        _mark_send_base()
         _tap_xy(*btn)
         time.sleep(0.3)
         return _count_if_sent("发送", f"已粘贴并发送 {len(text)} 字")
@@ -1128,6 +1131,15 @@ def _clear_field(rect) -> bool:
     _tap_xy(r["x"] + r["width"] / 2, r["y"] + r["height"] / 2)
     time.sleep(0.35)
     return True
+
+
+def _mark_send_base():
+    """记下发消息前的回复区指纹，供随后单独调用 wait_reply 当基线。"""
+    global _last_send_base
+    try:
+        _last_send_base = (time.time(), _reply_signature(_source(force=True)))
+    except Exception:
+        _last_send_base = None
 
 
 def _send_hid(text: str) -> str:
@@ -1161,6 +1173,7 @@ def _send_hid(text: str) -> str:
             btn = _find_in_tree(_tree(), "发送")
         if not btn:
             return "⛔ 字打好了但没找到「发送」按钮（可能还在生成中，稍后再试）"
+        _mark_send_base()
         _tap_xy(*btn)
         time.sleep(0.7)
         r2 = _input_box_rect()
@@ -1268,13 +1281,19 @@ def ios_wait_reply(timeout: float = 120.0, quiet: float = 2.0, max_chars: int = 
 
 def _wait_reply_body(timeout: float, quiet: float, max_chars: int,
                      base_sig=None) -> str:
+    global _last_send_base
     t0 = time.time()
     deadline = t0 + timeout
     if base_sig is None:
-        try:
-            base_sig = _reply_signature(_source(force=True))
-        except Exception:
-            base_sig = None
+        # 刚发过消息的话，用发送前记下的指纹，避免把已经出现的回复当基线
+        if _last_send_base and time.time() - _last_send_base[0] < 300:
+            base_sig = _last_send_base[1]
+            _last_send_base = None        # 只用一次，否则连着调会重复返回同一条
+        else:
+            try:
+                base_sig = _reply_signature(_source(force=True))
+            except Exception:
+                base_sig = None
     last_sig = None
     stable_since = None
     while time.time() < deadline:
@@ -1298,7 +1317,18 @@ def _wait_reply_body(timeout: float, quiet: float, max_chars: int,
                 return f"已回复（{now - t0:.1f}s，{total} 字）：{body}"
         else:
             stable_since = None
+        prev_sig = last_sig
         last_sig = sig
+        # 一直没检测到"新"回复：可能调用前就已经生成完了，别干等到超时
+        if (not thinking and not fresh and sig is not None
+                and sig == prev_sig and now - t0 >= 20):
+            body = (_last_reply_text(xml) or "").strip()
+            if body:
+                total = len(body)
+                if max_chars and total > max_chars:
+                    body = body[:max_chars] + f"…（共 {total} 字，已截断）"
+                return (f"没检测到新回复（可能已经生成完了）；"
+                        f"当前最新一条（{total} 字）：{body}")
         time.sleep(0.4)
     return f"⛔ 等了 {timeout:.0f} 秒还没回复完（可能还在生成，或网络卡住）"
 
