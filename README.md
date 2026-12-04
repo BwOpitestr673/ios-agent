@@ -73,9 +73,10 @@ python -m pip install -r mcp\requirements.txt
 | 工具 | 作用 |
 | --- | --- |
 | `ios_status` | WDA 是否在线 |
+| `ios_restart` | **WDA 卡死时重启整条链路**（杀进程 → 挂镜像 → 起 WDA → 转发端口） |
 | `ios_screen` | 截图（图片坐标 = 点击坐标） |
 | `ios_elements` | 列出带文字的控件和中心坐标 |
-| `ios_tap` | 按文字或坐标点击 |
+| `ios_tap` | 按文字或坐标点击（越界坐标会被拒绝） |
 | `ios_swipe` | 滑动 |
 | `ios_type` | 输入（ASCII） |
 | `ios_paste` | 写剪贴板（中文，约 6–20 秒；之后长按目标框选「粘贴」） |
@@ -194,6 +195,50 @@ MCP 启动时会带一段 instructions，提示模型：
 - 连续步骤用 `ios_actions`，等待用 `ios_wait_for`
 
 原因是截图一张约 1000–1500 token，元素树只有它的 1/2，而且不会有"看图猜坐标"的误差。
+
+### 坐标与焦点（两个会把 WDA 弄挂的坑）
+
+**① 坐标是逻辑点，不是截图像素**
+
+iPhone 12 的逻辑尺寸是 **390×844**，截图是 **1170×2532**（3 倍）。
+照着截图填 `(432, 1699)` 这种数，点其实落在屏幕外——**不报错、也不生效**。
+
+现在 `ios_tap` / `ios_longpress` / `ios_swipe` 都会先查边界：
+
+```
+⛔ 坐标 (432, 1699) 超出屏幕 390×844，点了也不会生效。
+WDA 用的是逻辑点；截图是 3 倍像素（1170×2532），照截图填的数要除以 3。
+```
+
+**② 没有焦点就发 HID 按键，会把 WDA 拖死**
+
+点偏之后输入框没拿到焦点，这时 `ios_type` 发按键，WDA 会一直等，最后整体无响应
+（表现是所有调用 `Read timed out`，重启才能救）。
+
+所以 `ios_type` 现在先验焦点：**软键盘在**，或**有 focused 的文本控件**。都没有就直接拒绝：
+
+```
+⛔ 当前没有输入焦点（软键盘没弹、也没有 focused 控件）。
+   这时候发 HID 按键会一直等，最后把 WDA 拖死。
+   先 ios_tap(text="发消息或按住说话") ... 确认键盘弹起来再输入。
+```
+
+**③ 真挂了怎么办**
+
+```
+ios_restart
+```
+
+杀 `ios.exe` → 重挂开发者镜像 → 拉起 WDA → 转发 8100，约 20–60 秒，等到 `ready` 才返回。
+
+> 踩坑一：`scripts/serve.ps1` 之前是 UTF-8 **无 BOM**，用 Windows PowerShell 5.1
+> （`powershell.exe`）调用会把中文读成乱码，直接语法报错；`pwsh` 没这个问题。
+> 已经改成带 BOM，两种 PowerShell 都能跑。
+>
+> 踩坑二：**不要在 Python 里 `subprocess.run(serve.ps1, capture_output=True)`**。
+> `ios runwda` / `ios forward` 是常驻进程，会继承父进程的管道句柄，
+> `capture_output` 要等管道 EOF 才返回，等于永久挂住（实测卡死 5 分钟以上）。
+> 所以 `ios_restart` 现在直接调 go-ios：`Popen` + `CREATE_NO_WINDOW` + 日志文件重定向。
 
 ### 中文输入（Flutter / DeepSeek）
 

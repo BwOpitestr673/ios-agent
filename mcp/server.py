@@ -13,6 +13,7 @@ iPhone 控制 MCP server（走 WebDriverAgent，不需要 Mac、不需要 Appium
 import base64
 import json
 import os
+import subprocess
 import time
 import xml.etree.ElementTree as ET
 from typing import Any
@@ -31,10 +32,13 @@ mcp = FastMCP(
         "操作 iPhone 时优先用元素而非截图：先 ios_elements 拿文字和坐标，"
         "再 ios_tap(text=...) 点击。截图（ios_screen）只在元素树为空或纯图形界面"
         "（游戏、画布、视频）时才用，因为它更慢也更耗 token。"
+        "坐标一律是**逻辑点**（iPhone 12 是 390×844），截图是 3 倍像素，照截图填的数要除以 3；"
+        "越界坐标点了不生效，还可能把后面的输入挂死。"
         "连续多步用 ios_actions 一次下发；等界面变化用 ios_wait_for 而不是盲目 sleep。"
         "往 Flutter/WebView 输入框填中文：直接 ios_type 会被拒绝（setValue 会把 WDA 卡死），"
         "改用 ios_paste_into(text)：自己定位输入框、写剪贴板、用系统「粘贴」菜单贴进去并读回校验。"
         "要直接发出去就加 send=True，省掉一次往返。约 15 秒，不用先 ios_elements 拿坐标。"
+        "所有调用都超时（Read timed out）说明 WDA 卡死了，用 ios_restart 重启链路。"
     ),
 )
 
@@ -43,6 +47,7 @@ _sess: str | None = None
 _cache: tuple[float, str] | None = None
 _fg_cache: tuple[float, dict] | None = None
 _guard_xml: tuple[float, str] | None = None
+_SIZE: tuple[float, float] | None = None
 _last_used = 0.0
 
 
@@ -298,6 +303,53 @@ def _tap_xy(x: float, y: float):
             {"type": "pointerUp", "button": 0},
         ]}]})
     _invalidate()
+
+
+def _screen_size() -> tuple[float, float]:
+    """屏幕逻辑尺寸（WDA 的坐标单位，不是截图像素）。"""
+    global _SIZE
+    if _SIZE:
+        return _SIZE
+    try:
+        d = _req("GET", "/window/size", timeout=10)
+        _SIZE = (float(d["width"]), float(d["height"]))
+    except Exception:
+        _SIZE = (390.0, 844.0)
+    return _SIZE
+
+
+def _xy_problem(x: float, y: float) -> str | None:
+    """坐标越界检查。越界的点击不生效，还可能把后续输入挂死。"""
+    w, h = _screen_size()
+    if 0 <= x <= w and 0 <= y <= h:
+        return None
+    return (f"⛔ 坐标 ({x:.0f}, {y:.0f}) 超出屏幕 {w:.0f}×{h:.0f}，点了也不会生效。\n"
+            f"WDA 用的是逻辑点；截图是 3 倍像素（{w*3:.0f}×{h*3:.0f}），照截图填的数要除以 3。\n"
+            "优先用 ios_tap(text=\"按钮文字\")，或直接用 ios_elements 返回的坐标。")
+
+
+def _input_ready() -> bool:
+    """输入框有没有真正拿到焦点。
+
+    判据：软键盘在，或者有一个 focused 的**文本类**控件（接硬件键盘时软键盘会隐藏）。
+    没焦点就发 HID 按键，WDA 会一直等，最后整条链路无响应。
+    """
+    try:
+        xml = _source()
+    except Exception:
+        return False
+    if "XCUIElementTypeKeyboard" in xml:
+        return True
+    NATIVE = {"XCUIElementTypeTextField", "XCUIElementTypeTextView",
+              "XCUIElementTypeSearchField", "XCUIElementTypeSecureTextField"}
+    try:
+        root = ET.fromstring(xml)
+    except Exception:
+        return False
+    for e in root.iter():
+        if e.get("focused") == "true" and e.tag in NATIVE:
+            return True
+    return False
 
 
 def _press_xy(x: float, y: float, ms: int = 900):
@@ -582,7 +634,99 @@ def ios_status() -> str:
                 f"暂停状态: {pause.summary()}\n"
                 f"租约: {lease.summary()}")
     except Exception as e:
-        return f"WDA 不可用: {e}"
+        return f"WDA 不可用: {e}\n（如果是超时或 Read timed out，用 ios_restart 重启链路）"
+
+
+@mcp.tool(name="restart")
+def ios_restart(bundle_id: str = "") -> str:
+    """WDA 卡死（所有调用都超时）时重启整条链路。
+
+    直接用 go-ios 起进程，不走 PowerShell——用 subprocess 调 serve.ps1 会挂住：
+    `ios runwda` / `ios forward` 是常驻进程，会继承父进程的管道句柄，
+    `capture_output` 就得等它们退出才返回，等于永远不返回。
+
+    杀 ios.exe → 重挂开发者镜像 → 拉起 WDA → 转发 8100。约 20–60 秒。
+    """
+    global _sess, _cache, _fg_cache, _guard_xml, _SIZE
+    here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    exe = os.environ.get("IOS_EXE", r"D:\tools\ios\ios.exe")
+    root = os.path.dirname(exe)
+    udid = os.environ.get("IOS_UDID", "00008101-000D29C41151003A")
+    bundle = (bundle_id or os.environ.get("IOS_WDA_BUNDLE", "")
+              or "com.facebook.WebDriverAgentRunner.xctrunner.Q2C9U5CQWJ")
+    if not os.path.isfile(exe):
+        return f"⛔ 找不到 go-ios: {exe}"
+    logs = os.path.join(here, "logs")
+    os.makedirs(logs, exist_ok=True)
+
+    # 1) 杀掉旧的 ios.exe（forward / runwda 都在里面）
+    killed = 0
+    try:
+        import psutil
+        for p in psutil.process_iter(["pid", "name"]):
+            if (p.info.get("name") or "").lower() == "ios.exe":
+                try:
+                    p.kill()
+                    killed += 1
+                except Exception:
+                    pass
+    except Exception:
+        pass
+    time.sleep(1.5)
+
+    def spawn(args, tag):
+        out = open(os.path.join(logs, f"{tag}.log"), "wb")
+        err = open(os.path.join(logs, f"{tag}.err"), "wb")
+        return subprocess.Popen([exe] + args, cwd=root,
+                                stdin=subprocess.DEVNULL, stdout=out, stderr=err,
+                                creationflags=0x08000000)   # CREATE_NO_WINDOW
+
+    # 2) 开发者镜像
+    try:
+        img = subprocess.run([exe, "image", "auto", f"--udid={udid}"],
+                             cwd=root, capture_output=True, text=True, timeout=120)
+    except Exception as e:
+        return f"⛔ 挂载开发者镜像失败: {e}"
+
+    # 3) WDA + 端口转发
+    wda = spawn(["runwda", f"--udid={udid}", f"--bundleid={bundle}",
+                 f"--testrunnerbundleid={bundle}",
+                 "--xctestconfig=WebDriverAgentRunner.xctest"], "wda")
+    fwd = spawn(["forward", "8100", "8100", f"--udid={udid}"], "forward")
+
+    # 4) 等就绪
+    deadline = time.time() + 90
+    state = ""
+    while time.time() < deadline:
+        if wda.poll() is not None:
+            break
+        try:
+            d = _http.get(f"{WDA}/status", timeout=3).json().get("value", {})
+            if d.get("ready"):
+                state = d.get("state", "")
+                break
+        except Exception:
+            pass
+        time.sleep(2)
+
+    _sess = None
+    _cache = None
+    _fg_cache = None
+    _guard_xml = None
+    _SIZE = None
+
+    if state:
+        return (f"✅ WDA 已重启（state={state}）\n"
+                f"pid wda={wda.pid} forward={fwd.pid}，杀掉旧进程 {killed} 个")
+    hint = ""
+    try:
+        err = open(os.path.join(logs, "wda.err"), encoding="utf-8", errors="replace").read()
+        err = err.strip().splitlines()[-3:]
+        hint = "\n" + "\n".join(err)
+    except Exception:
+        pass
+    return ("⛔ WDA 没起来。常见原因：手机锁屏 / 签名过期 / bundle id 不对\n"
+            f"日志: {logs}\\wda.log，wda.err{hint}")
 
 
 @mcp.tool(name="screen")
@@ -666,6 +810,9 @@ def ios_tap(text: str = "", x: float = -1, y: float = -1, index: int = 1) -> str
         return f"没找到「{text}」"
     if x < 0 or y < 0:
         return "需要 text 或 x/y"
+    bad = _xy_problem(x, y)
+    if bad:
+        return bad
     _tap_xy(x, y)
     return f"已点击 ({x:.0f}, {y:.0f})"
 
@@ -691,15 +838,10 @@ def ios_longpress(x: float = -1, y: float = -1, text: str = "", duration_ms: int
             ty = r["y"] + r["height"] / 2
     if tx < 0 or ty < 0:
         return "需要 text 或 x/y"
-    _req("POST", "/actions", json={"actions": [{
-        "type": "pointer", "id": "finger1", "parameters": {"pointerType": "touch"},
-        "actions": [
-            {"type": "pointerMove", "duration": 0, "x": int(tx), "y": int(ty)},
-            {"type": "pointerDown", "button": 0},
-            {"type": "pause", "duration": int(duration_ms)},
-            {"type": "pointerUp", "button": 0},
-        ]}]})
-    _invalidate()
+    bad = _xy_problem(tx, ty)
+    if bad:
+        return bad
+    _press_xy(tx, ty, duration_ms)
     return f"已长按 ({tx:.0f}, {ty:.0f}) {duration_ms}ms"
 
 
@@ -710,6 +852,10 @@ def ios_swipe(x1: float, y1: float, x2: float, y2: float, duration_ms: int = 250
     why = _guard()
     if why:
         return why
+    for x, y in ((x1, y1), (x2, y2)):
+        bad = _xy_problem(x, y)
+        if bad:
+            return bad
     _req("POST", "/actions", json={"actions": [{
         "type": "pointer", "id": "finger1", "parameters": {"pointerType": "touch"},
         "actions": [
@@ -786,7 +932,16 @@ def ios_type(text: str) -> str:
     if not pol.allow_secure_text() and _secure_focused():
         return "⛔ 已拦截：当前是密码输入框，策略禁止自动输入。"
     if all(ord(c) < 128 or 0xE000 <= ord(c) <= 0xF8FF for c in text):
-        _req("POST", "/wda/keys", json={"value": list(text)})
+        if not _input_ready():
+            return ("⛔ 当前没有输入焦点（软键盘没弹、也没有 focused 控件）。\n"
+                    "这时候发 HID 按键会一直等，最后把 WDA 拖死。\n"
+                    "先 ios_tap(text=\"发消息或按住说话\") 或点输入框坐标，确认键盘弹起来再输入。")
+        try:
+            _req("POST", "/wda/keys", json={"value": list(text)}, timeout=20)
+        except Exception:
+            _invalidate()
+            return ("⛔ 输入超时（20 秒），WDA 可能已经卡死。\n"
+                    "用 ios_restart 重启链路；之后先点输入框确认焦点，再输入。")
         _invalidate()
         return _count_if_sent(text, f"已输入 {len(text)} 个字符（HID）")
     eid = _focused_element()

@@ -1,4 +1,4 @@
-<#
+﻿<#
     启动链路：挂开发者镜像 -> 拉起 WDA -> 转发 8100 端口。
     用法: .\scripts\serve.ps1 -BundleId com.xxx.WebDriverAgentRunner
 
