@@ -1332,7 +1332,7 @@ def _wait_reply_body(timeout: float, quiet: float, max_chars: int,
         last_sig = sig
         # 一直没检测到"新"回复：可能调用前就已经生成完了，别干等到超时
         if (not thinking and not fresh and sig is not None
-                and sig == prev_sig and now - t0 >= 20):
+                and sig == prev_sig and now - t0 >= 40):
             body = (_last_reply_text(xml) or "").strip()
             if body:
                 total = len(body)
@@ -1368,7 +1368,7 @@ def _ai_texts(xml: str) -> list[tuple[float, str]]:
         if el.tag not in ("XCUIElementTypeOther", "XCUIElementTypeStaticText"):
             continue
         t = (el.get("value") or el.get("name") or el.get("label") or "").strip()
-        if len(t) < 2 or any(s in t for s in SKIP):
+        if not t or any(s in t for s in SKIP):
             continue
         try:
             x = float(el.get("x", 0) or 0)
