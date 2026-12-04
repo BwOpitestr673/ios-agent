@@ -30,7 +30,8 @@ mcp = FastMCP(
     "ios-agent",
     instructions=(
         "操作 iPhone 时优先用元素而非截图：先 ios_elements 拿文字和坐标，"
-        "再 ios_tap(text=...) 点击。截图（ios_screen）只在元素树为空或纯图形界面"
+        "再 ios_tap(text=...) 点击。要读全屏完整文字（不截断）用 ios_screen_text；"
+        "截图（ios_screen）只在元素树为空或纯图形界面"
         "（游戏、画布、视频）时才用，因为它更慢也更耗 token。"
         "坐标一律是**逻辑点**（iPhone 12 是 390×844），截图是 3 倍像素，照截图填的数要除以 3；"
         "越界坐标点了不生效，还可能把后面的输入挂死。"
@@ -1095,6 +1096,55 @@ def ios_paste_into(text: str, x: float = -1, y: float = -1, send: bool = False) 
         time.sleep(0.3)
         return _count_if_sent("发送", f"已粘贴并发送 {len(text)} 字")
     return f"⛔ 粘贴失败：{last}（重试过一次）"
+
+
+@mcp.tool(name="screen_text")
+@_leased
+def ios_screen_text(include_hidden: bool = False, min_len: int = 2, limit: int = 120) -> str:
+    """把当前屏幕上的文字一次性列出来：完整、不截断、带坐标（按从上到下排序）。
+
+    和 ios_elements 的区别：
+      - 不截断（elements 只给 38 字）
+      - 会读 value 属性（有些文字只在 value 里）
+      - include_hidden=True 时连 visible="false" 的也列出来（滚出屏幕但还在树里的内容）
+    """
+    why = _guard(kind="view")
+    if why:
+        return why
+    try:
+        root = ET.fromstring(_source())
+    except Exception as e:
+        return f"读不到界面树: {e}"
+    seen = set()
+    rows = []
+    for el in root.iter():
+        txt = (el.get("name") or el.get("label") or el.get("value") or "").strip()
+        if len(txt) < max(1, int(min_len)):
+            continue
+        if not include_hidden and el.get("visible") == "false":
+            continue
+        try:
+            x = float(el.get("x", 0) or 0)
+            y = float(el.get("y", 0) or 0)
+            w = float(el.get("width", 0) or 0)
+            h = float(el.get("height", 0) or 0)
+        except ValueError:
+            continue
+        if w <= 0 or h <= 0:
+            continue
+        key = (round(y), round(x), txt)
+        if key in seen:
+            continue
+        seen.add(key)
+        rows.append((y, x, w, h, el.tag.replace("XCUIElementType", ""), txt))
+    rows.sort(key=lambda r: (r[0], r[1]))
+    out = []
+    for y, x, w, h, tag, txt in rows[:limit]:
+        out.append(f"({x + w / 2:.0f}, {y + h / 2:.0f}) {tag}: {txt}")
+    body = "\n".join(out) or "（这个屏幕上没有文字，用 ios_screen 看）"
+    if len(rows) > limit:
+        body += f"\n…（还有 {len(rows) - limit} 条，调大 limit 或加 min_len）"
+    return body
 
 
 @mcp.tool(name="wait_reply")

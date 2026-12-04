@@ -75,7 +75,8 @@ python -m pip install -r mcp\requirements.txt
 | `ios_status` | WDA 是否在线 |
 | `ios_restart` | **WDA 卡死时重启整条链路**（杀进程 → 挂镜像 → 起 WDA → 转发端口） |
 | `ios_screen` | 截图（图片坐标 = 点击坐标） |
-| `ios_elements` | 列出带文字的控件和中心坐标 |
+| `ios_elements` | 列出带文字的控件和中心坐标（文字截断到 38 字） |
+| `ios_screen_text` | **当前屏幕的完整文字**（不截断、带坐标、可选隐藏元素） |
 | `ios_tap` | 按文字或坐标点击（越界坐标会被拒绝） |
 | `ios_swipe` | 滑动 |
 | `ios_type` | 输入（ASCII） |
@@ -197,6 +198,29 @@ MCP 启动时会带一段 instructions，提示模型：
 - 连续步骤用 `ios_actions`，等待用 `ios_wait_for`
 
 原因是截图一张约 1000–1500 token，元素树只有它的 1/2，而且不会有"看图猜坐标"的误差。
+
+### 怎么“看到”屏幕上的字
+
+不是截图识别，是读 **iOS 无障碍树**（`GET /session/{id}/source` 拿整棵 XML）。
+WDA 一连上，Flutter 也会把文字填进语义树，所以 DeepSeek 的正文、按钮、键盘都能读到。
+
+```python
+ios_elements()                        # 扫一眼：文字截断到 38 字，跳过隐藏元素
+ios_screen_text()                     # 读全文：不截断、带坐标、从上到下
+ios_screen_text(include_hidden=True)  # 连滚出屏幕但还在树里的内容
+```
+
+两者区别：
+
+| | `ios_elements` | `ios_screen_text` |
+| --- | --- | --- |
+| 文字长度 | 38 字截断 | 完整 |
+| 隐藏元素 | 默认跳过 | 可选包含 |
+| 只看 `name`/`label` | 是 | 否，`value` 也读 |
+| 用途 | 找按钮、拿坐标 | 读正文、核对内容 |
+
+坑：滚出屏幕的内容在树里标 `visible="false"`，正文和坐标都还在，
+`ios_elements` 默认会把它过滤掉——翻页后看不到内容就是这个原因。
 
 ### 发消息与等回复
 
