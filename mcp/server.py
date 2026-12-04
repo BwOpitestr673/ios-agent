@@ -1098,11 +1098,12 @@ def ios_paste_into(text: str, x: float = -1, y: float = -1, send: bool = False) 
 
 
 @mcp.tool(name="wait_reply")
-def ios_wait_reply(timeout: float = 120.0, quiet: float = 1.6) -> str:
-    """等 AI 回复生成完，并把回复内容直接返回（省掉一次 ios_elements）。
+def ios_wait_reply(timeout: float = 120.0, quiet: float = 2.0, max_chars: int = 4000) -> str:
+    """等 AI 回复生成完，并把回复正文返回（省掉一次 ios_elements）。
 
     DeepSeek 生成时会有一个「正在思考」按钮，结束就变成「已思考（用时 N 秒）」；
     没有深思考的回复则靠文字稳定性判断（连续两次快照一致）。
+    max_chars 控制最多返回多少字，超了会截断并注明总长度。
     """
     t0 = time.time()
     deadline = t0 + timeout
@@ -1121,11 +1122,11 @@ def ios_wait_reply(timeout: float = 120.0, quiet: float = 1.6) -> str:
             if stable_since is None:
                 stable_since = now
             elif now - stable_since >= quiet:
-                body = _last_reply_text(xml) or "(没读到内容)"
-                body = body.strip()
-                if len(body) > 400:
-                    body = body[:400] + "…"
-                return f"已回复（{now - t0:.1f}s）：{body}"
+                body = (_last_reply_text(xml) or "").strip() or "(没读到内容)"
+                total = len(body)
+                if max_chars and total > max_chars:
+                    body = body[:max_chars] + f"…（共 {total} 字，已截断）"
+                return f"已回复（{now - t0:.1f}s，{total} 字）：{body}"
         else:
             stable_since = None
         last_sig = sig

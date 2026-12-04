@@ -213,19 +213,29 @@ ios_wait_reply()               # 等回复，直接把内容返回
 结束就变成「已思考（用时 N 秒）」；没开深度思考的回复没有这个按钮，
 再看文字是否连续两次快照完全一致。
 
-返回值里带回复正文（超 400 字截断），所以不用再 `ios_elements` 读一遍：
+返回值里带回复正文和字数，所以不用再 `ios_elements` 读一遍：
 
 ```
-已回复（6.8s）：Snow is silence made visible, falling slowly over everything.
+已回复（6.8s，62 字）：Snow is silence made visible, falling slowly over everything.
 ```
 
-实测（英文会话）：
+长回复也照常返回，默认最多 4000 字（`max_chars` 可调），超了会注明总长度：
 
-| 消息 | 等待 |
-| --- | --- |
-| one sentence about snow | 6.8s |
-| one sentence about the moon | 8.0s |
-| one about coffee | 8.2s |
+```
+已回复（28.8s，2276 字）：**The 11:47** …
+```
+
+实测（英文会话，开了深度思考）：
+
+| 请求 | 回复长度 | 等待 |
+| --- | --- | --- |
+| one sentence about snow | 62 字 | 6.8s |
+| one sentence about the moon | 71 字 | 8.0s |
+| 250 词灯塔故事 | 1244 字 | 14.6s |
+| 400 词夜车故事 | 2276 字 | 28.8s |
+| 300 词夜间图书馆 | 1647 字 | 14.7s |
+
+长回复的正文**逐字一致**（比对过开头和结尾），没有截断也没有提前返回。
 
 发下一条之前一定要等这个，否则「发送」按钮还是「停止」，点了没反应。
 
