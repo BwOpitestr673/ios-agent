@@ -1107,6 +1107,10 @@ def ios_wait_reply(timeout: float = 120.0, quiet: float = 2.0, max_chars: int = 
     """
     t0 = time.time()
     deadline = t0 + timeout
+    try:
+        base = _reply_signature(_source(force=True))
+    except Exception:
+        base = None
     last_sig = None
     stable_since = None
     while time.time() < deadline:
@@ -1118,7 +1122,8 @@ def ios_wait_reply(timeout: float = 120.0, quiet: float = 2.0, max_chars: int = 
         thinking = "正在思考" in xml
         sig = _reply_signature(xml)
         now = time.time()
-        if not thinking and sig is not None and sig == last_sig:
+        fresh = sig is not None and sig != base      # 必须出现"新"的回复，避免返回上一条
+        if not thinking and fresh and sig == last_sig:
             if stable_since is None:
                 stable_since = now
             elif now - stable_since >= quiet:
@@ -1134,44 +1139,127 @@ def ios_wait_reply(timeout: float = 120.0, quiet: float = 2.0, max_chars: int = 
     return f"⛔ 等了 {timeout:.0f} 秒还没回复完（可能还在生成，或网络卡住）"
 
 
-def _reply_signature(xml: str):
-    """回复区文字的指纹：段数和总长都算进去，用来判断"还在长"。"""
+def _ai_texts(xml: str) -> list[tuple[float, str]]:
+    """AI 回复正文的候选，按界面实测结构筛：
+
+      - 用户消息：右对齐窄气泡，x≈89–135，宽 219–297
+      - AI 回复： 左对齐，**x≈24，宽≈342**
+      - 深度思考的推理：宽 0、高 0（不可见）
+      - 输入框/提示语/免责声明：y > 690 或 x=0 宽 390
+
+    不这么筛，就会把用户自己说的话、推理过程、甚至「发消息或按住说话」当成回复。
+    """
     try:
         root = ET.fromstring(xml)
     except Exception:
-        return None
-    parts = []
+        return []
+    SKIP = ("发消息或按住说话", "回答由 AI 生成", "本回答由 AI 生成",
+            "深度思考", "智能搜索")
+    out = []
     for el in root.iter():
         if el.tag not in ("XCUIElementTypeOther", "XCUIElementTypeStaticText"):
             continue
         t = (el.get("value") or el.get("name") or el.get("label") or "").strip()
-        if len(t) >= 20:
-            parts.append(t)
-    if not parts:
+        if len(t) < 2 or any(s in t for s in SKIP):
+            continue
+        try:
+            x = float(el.get("x", 0) or 0)
+            y = float(el.get("y", 0) or 0)
+            w = float(el.get("width", 0) or 0)
+            h = float(el.get("height", 0) or 0)
+        except ValueError:
+            continue
+        if h <= 0 or x > 30 or not (300 <= w <= 350):
+            continue
+        if y > 690:            # 输入区/底部工具条，不是聊天内容
+            continue
+        out.append((y, t))
+    out.sort(key=lambda v: v[0])
+    return out
+
+
+def _reply_signature(xml: str):
+    """回复区的指纹：条数 + 总长 + 最后一条长度。"""
+    texts = _ai_texts(xml)
+    if not texts:
         return None
-    return (len(parts), sum(len(p) for p in parts), len("".join(parts)))
+    return (len(texts), sum(len(t) for _, t in texts), len(texts[-1][1]))
 
 
 def _last_reply_text(xml: str) -> str | None:
-    """取最靠下的那段长文本（就是最新回复）。"""
-    try:
-        root = ET.fromstring(xml)
-    except Exception:
-        return None
-    best = None
-    for el in root.iter():
-        if el.tag not in ("XCUIElementTypeOther", "XCUIElementTypeStaticText"):
-            continue
-        t = (el.get("value") or el.get("name") or el.get("label") or "").strip()
-        if len(t) < 20:
-            continue
+    """最新一条 AI 回复（最靠下的整宽文本）。"""
+    texts = _ai_texts(xml)
+    return texts[-1][1] if texts else None
+
+
+@mcp.tool(name="toggle")
+@_leased
+def ios_toggle(name: str, on: bool | None = None) -> str:
+    """读取 / 切换「深度思考」「智能搜索」这类开关。
+
+    这类开关在元素树里没有状态属性，只能看图标颜色（开=蓝色，关=灰色）。
+    on=None 只读；on=True/False 需要时才点一下，点完会复查一遍。
+    """
+    import base64 as _b64
+    import io as _io
+    ALLOWED = ("深度思考", "智能搜索")
+    if name not in ALLOWED:
+        return f"⛔ 只支持 {'、'.join(ALLOWED)}"
+
+    def rect():
         try:
-            y = float(el.get("y", 0) or 0)
-        except ValueError:
-            y = 0.0
-        if best is None or y > best[0]:
-            best = (y, t)
-    return best[1] if best else None
+            root = ET.fromstring(_source(force=True))
+        except Exception:
+            return None
+        for el in root.iter("XCUIElementTypeButton"):
+            if (el.get("name") or el.get("label") or "") != name:
+                continue
+            try:
+                return (float(el.get("x", 0) or 0), float(el.get("y", 0) or 0),
+                        float(el.get("width", 0) or 0), float(el.get("height", 0) or 0))
+            except ValueError:
+                return None
+        return None
+
+    def state() -> bool | None:
+        r = rect()
+        if not r:
+            return None
+        try:
+            from PIL import Image
+        except Exception:
+            return None
+        try:
+            b64 = _req("GET", "/screenshot", timeout=20)
+            img = Image.open(_io.BytesIO(_b64.b64decode(b64))).convert("RGB")
+        except Exception:
+            return None
+        x, y, w, h = r
+        s = img.width / 390.0
+        box = (int(x * s), int((y + 6) * s), int((x + 24) * s), int((y + h - 6) * s))
+        px = list(img.crop(box).getdata())
+        n = max(len(px), 1)
+        red = sum(p[0] for p in px) // n
+        blue = sum(p[2] for p in px) // n
+        return blue > red + 8          # 开：图标是蓝色；关：灰
+
+    cur = state()
+    if cur is None:
+        return f"⛔ 读不到「{name}」的状态（图标区域或截图失败）"
+    if on is None:
+        return f"「{name}」当前是 {'开' if cur else '关'}"
+
+    target = bool(on)
+    if cur == target:
+        return f"「{name}」本来就已经是{'开' if target else '关'}"
+    _tap_xy(rect()[0] + rect()[2] / 2, rect()[1] + rect()[3] / 2)
+    time.sleep(0.9)
+    now = state()
+    if now is None:
+        return f"点了「{name}」，但复查失败"
+    if now == target:
+        return f"「{name}」已{'开启' if target else '关闭'}"
+    return f"⛔ 点了「{name}」但状态没变（现在 {'开' if now else '关'}）"
 
 
 @mcp.tool(name="launch")
