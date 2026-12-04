@@ -84,6 +84,7 @@ python -m pip install -r mcp\requirements.txt
 | `ios_launch` / `ios_home` / `ios_apps` | App 生命周期 |
 | `ios_actions` | **一次调用连做多步**，省掉来回开销 |
 | `ios_wait_for` | 等某段文字出现（比 sleep 可靠） |
+| `ios_wait_reply` | **等 AI 回复生成完并直接把回复内容返回**（省一次 ios_elements） |
 | `ios_policy` | 查看当前访问限制 |
 
 ### 访问限制
@@ -196,6 +197,38 @@ MCP 启动时会带一段 instructions，提示模型：
 
 原因是截图一张约 1000–1500 token，元素树只有它的 1/2，而且不会有"看图猜坐标"的误差。
 
+### 发消息与等回复
+
+英文走 HID（快），中文走粘贴（唯一可行）：
+
+```python
+ios_tap(text="发消息")          # 先点输入框，确认键盘起来
+ios_type("One sentence about rain.")
+ios_tap(text="发送")
+
+ios_wait_reply()               # 等回复，直接把内容返回
+```
+
+`ios_wait_reply` 的判断依据：生成时 DeepSeek 会显示一个 **「正在思考」** 按钮，
+结束就变成「已思考（用时 N 秒）」；没开深度思考的回复没有这个按钮，
+再看文字是否连续两次快照完全一致。
+
+返回值里带回复正文（超 400 字截断），所以不用再 `ios_elements` 读一遍：
+
+```
+已回复（6.8s）：Snow is silence made visible, falling slowly over everything.
+```
+
+实测（英文会话）：
+
+| 消息 | 等待 |
+| --- | --- |
+| one sentence about snow | 6.8s |
+| one sentence about the moon | 8.0s |
+| one about coffee | 8.2s |
+
+发下一条之前一定要等这个，否则「发送」按钮还是「停止」，点了没反应。
+
 ### 坐标与焦点（两个会把 WDA 弄挂的坑）
 
 **① 坐标是逻辑点，不是截图像素**
@@ -296,6 +329,8 @@ ios_paste_into("这句是中文", 195, 413)   # 知道坐标就直接给
 - **坐标必须在切回目标 App 之后再量**：切 App 时键盘会弹起，输入框从 y≈727 移到 y≈413，
   用切换前的坐标长按会落在空白处，菜单根本不出来。原来的实现就是提前量的，所以"一半概率失败"
 - 键盘是"点下去才弹"的情况，点击后要重新量一次位置（键盘弹出会把输入框顶上去）
+- **收起的侧边栏还留在元素树里**，坐标在屏幕外（比如 x=507），自动定位会把隐藏控件当成输入框。
+  现在定位器只接受落在 390×844 里的控件
 - 想用「快捷指令」接管剪贴板：不行。WDA 的 `POST /session/:id/url` 在这台机器上唤出的是 **Siri**
   （返回 200，但 `https://` 和 `shortcuts://` 都弹 Siri 说"没听明白"），打不开 URL
 - 先「全选」再 `setValue` 会**覆盖**选中内容，不用先删

@@ -38,6 +38,7 @@ mcp = FastMCP(
         "往 Flutter/WebView 输入框填中文：直接 ios_type 会被拒绝（setValue 会把 WDA 卡死），"
         "改用 ios_paste_into(text)：自己定位输入框、写剪贴板、用系统「粘贴」菜单贴进去并读回校验。"
         "要直接发出去就加 send=True，省掉一次往返。约 15 秒，不用先 ios_elements 拿坐标。"
+        "发完之后用 ios_wait_reply 等 AI 回完（会直接把回复内容返回），不要用 sleep 硬等。"
         "所有调用都超时（Read timed out）说明 WDA 卡死了，用 ios_restart 重启链路。"
     ),
 )
@@ -420,7 +421,14 @@ def _find_input_box() -> tuple[float, float] | None:
             h = float(el.get("height", 0) or 0)
         except ValueError:
             return None
-        return (x + w / 2, y + h / 2) if w > 0 and h > 0 else None
+        if w <= 0 or h <= 0:
+            return None
+        cx, cy = x + w / 2, y + h / 2
+        sw, sh = _screen_size()
+        # 收起的侧边栏还在树里，坐标会跑到屏幕外（比如 x=507），必须排除
+        if not (0 <= cx <= sw and 0 <= cy <= sh):
+            return None
+        return (cx, cy)
     PH = ("发消息", "说点什么", "输入消息", "发送消息", "问点什么", "Message")
     for el in root.iter():
         if el.tag not in ("XCUIElementTypeStaticText", "XCUIElementTypeOther",
@@ -1087,6 +1095,82 @@ def ios_paste_into(text: str, x: float = -1, y: float = -1, send: bool = False) 
         time.sleep(0.3)
         return _count_if_sent("发送", f"已粘贴并发送 {len(text)} 字")
     return f"⛔ 粘贴失败：{last}（重试过一次）"
+
+
+@mcp.tool(name="wait_reply")
+def ios_wait_reply(timeout: float = 120.0, quiet: float = 1.6) -> str:
+    """等 AI 回复生成完，并把回复内容直接返回（省掉一次 ios_elements）。
+
+    DeepSeek 生成时会有一个「正在思考」按钮，结束就变成「已思考（用时 N 秒）」；
+    没有深思考的回复则靠文字稳定性判断（连续两次快照一致）。
+    """
+    t0 = time.time()
+    deadline = t0 + timeout
+    last_sig = None
+    stable_since = None
+    while time.time() < deadline:
+        try:
+            xml = _source(force=True)
+        except Exception:
+            time.sleep(1.0)
+            continue
+        thinking = "正在思考" in xml
+        sig = _reply_signature(xml)
+        now = time.time()
+        if not thinking and sig is not None and sig == last_sig:
+            if stable_since is None:
+                stable_since = now
+            elif now - stable_since >= quiet:
+                body = _last_reply_text(xml) or "(没读到内容)"
+                body = body.strip()
+                if len(body) > 400:
+                    body = body[:400] + "…"
+                return f"已回复（{now - t0:.1f}s）：{body}"
+        else:
+            stable_since = None
+        last_sig = sig
+        time.sleep(0.4)
+    return f"⛔ 等了 {timeout:.0f} 秒还没回复完（可能还在生成，或网络卡住）"
+
+
+def _reply_signature(xml: str):
+    """回复区文字的指纹：段数和总长都算进去，用来判断"还在长"。"""
+    try:
+        root = ET.fromstring(xml)
+    except Exception:
+        return None
+    parts = []
+    for el in root.iter():
+        if el.tag not in ("XCUIElementTypeOther", "XCUIElementTypeStaticText"):
+            continue
+        t = (el.get("value") or el.get("name") or el.get("label") or "").strip()
+        if len(t) >= 20:
+            parts.append(t)
+    if not parts:
+        return None
+    return (len(parts), sum(len(p) for p in parts), len("".join(parts)))
+
+
+def _last_reply_text(xml: str) -> str | None:
+    """取最靠下的那段长文本（就是最新回复）。"""
+    try:
+        root = ET.fromstring(xml)
+    except Exception:
+        return None
+    best = None
+    for el in root.iter():
+        if el.tag not in ("XCUIElementTypeOther", "XCUIElementTypeStaticText"):
+            continue
+        t = (el.get("value") or el.get("name") or el.get("label") or "").strip()
+        if len(t) < 20:
+            continue
+        try:
+            y = float(el.get("y", 0) or 0)
+        except ValueError:
+            y = 0.0
+        if best is None or y > best[0]:
+            best = (y, t)
+    return best[1] if best else None
 
 
 @mcp.tool(name="launch")
