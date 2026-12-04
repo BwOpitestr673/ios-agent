@@ -821,6 +821,17 @@ def ios_tap(text: str = "", x: float = -1, y: float = -1, index: int = 1) -> str
     if text:
         eid = _find(text)
         if eid:
+            # 先按元素中心点做真实触摸。Flutter 里很多「文字」只是行里的一个标签，
+            # 无障碍 click 有时不触发父级手势（侧边栏点会话标题就踩过），坐标点更可靠。
+            try:
+                r = _req("GET", f"/element/{eid}/rect", timeout=15)
+            except Exception:
+                r = None
+            sw, sh = _screen_size()
+            if (r and 0 <= r["x"] + r["width"] / 2 <= sw
+                    and 0 <= r["y"] + r["height"] / 2 <= sh):
+                _tap_xy(r["x"] + r["width"] / 2, r["y"] + r["height"] / 2)
+                return _count_if_sent(text, f"已点击「{text}」")
             _req("POST", f"/element/{eid}/click", timeout=30)
             _invalidate()
             return _count_if_sent(text, f"已点击「{text}」")
@@ -1346,6 +1357,9 @@ def _ai_texts(xml: str) -> list[tuple[float, str]]:
     try:
         root = ET.fromstring(xml)
     except Exception:
+        return []
+    if "关闭侧边栏" in xml:
+        # 侧边栏展开时它自己的「今天」分组名也符合几何条件，会被误认成回复
         return []
     SKIP = ("发消息或按住说话", "回答由 AI 生成", "本回答由 AI 生成",
             "深度思考", "智能搜索")
