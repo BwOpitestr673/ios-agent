@@ -593,31 +593,96 @@ def _select_all(mx: float, my: float) -> bool:
     return _long_press_menu(mx, my, "全选")
 
 
+def _swipe_xy(x1: float, y1: float, x2: float, y2: float, ms: int = 250):
+    """内滑动手势（不走 guard，供备忘录中转这类系统 App 使用）。"""
+    _req("POST", "/actions", json={"actions": [{
+        "type": "pointer", "id": "finger1", "parameters": {"pointerType": "touch"},
+        "actions": [
+            {"type": "pointerMove", "duration": 0, "x": int(x1), "y": int(y1)},
+            {"type": "pointerDown", "button": 0},
+            {"type": "pause", "duration": 30},
+            {"type": "pointerMove", "duration": ms, "x": int(x2), "y": int(y2)},
+            {"type": "pointerUp", "button": 0},
+        ]}]}, timeout=15)
+    _invalidate()
+
+
+def _notes_back() -> bool:
+    """点备忘录左上角的返回键，回到笔记列表。
+
+    不用左缘滑动：在编辑器里那个手势会被正文的滚动/选择手势吃掉。
+    左上角按钮位置固定（x<120, 40≤y≤110），跟语言无关。
+    """
+    root = _tree()
+    if root is None:
+        return False
+    hit = None
+    for el in root.iter("XCUIElementTypeButton"):
+        try:
+            x = float(el.get("x", 0) or 0)
+            y = float(el.get("y", 0) or 0)
+            w = float(el.get("width", 0) or 0)
+            h = float(el.get("height", 0) or 0)
+        except ValueError:
+            continue
+        if w <= 0 or h <= 0:
+            continue
+        if x < 120 and 40 <= y <= 110:
+            hit = (x + w / 2, y + h / 2)
+            break
+    if not hit:
+        return False
+    _tap_xy(*hit)
+    time.sleep(0.8)
+    return True
+
+
+def _blank_note() -> tuple[str, float, float, float, float, str] | None:
+    """拿一篇**空白**备忘录当草稿纸。
+
+    绝不写入任何已有内容的笔记：打开的是用户的笔记就退回列表另开一篇。
+    返回 (元素 id, x, y, w, h, 文本)，文本保证为空字符串。
+    """
+    body = _note_body()
+    if body and not body[5].strip():
+        return body
+    for _ in range(4):
+        if body:                       # 编辑器里是已有内容 → 退出去，一个字都不碰
+            if not _notes_back():
+                return None
+            body = _note_body()
+            continue
+        c = None
+        for name in ("新建", "Compose", "新备忘录", "New Note"):
+            c = _find_in_tree(_tree(), name)
+            if c:
+                break
+        if c:
+            _tap_xy(*c)
+            time.sleep(0.9)
+            body = _note_body()
+            if body and not body[5].strip():
+                return body
+            continue
+        # 列表里也没有「新建」：可能停在「最近删除」这类文件夹，再退一级
+        if not _notes_back():
+            return None
+        body = _note_body()
+    return None
+
+
 def _fill_clipboard(text: str) -> str:
-    """借备忘录把文本塞进系统剪贴板：写入 → 全选 → 拷贝。"""
+    """借备忘录把文本塞进系统剪贴板：新建空白笔记 → 写入 → 全选 → 拷贝。"""
     _req("POST", "/wda/apps/launch", json={"bundleId": "com.apple.mobilenotes"}, timeout=30)
     if not _wait_fg("com.apple.mobilenotes", 6):
         return "备忘录没切到前台"
-    body = None
-    for _ in range(4):
-        body = _note_body()
-        if body:
-            break
-        c = (_center_from_cache("新建") or _center_from_cache("Compose")
-             or _center_from_cache("新备忘录"))
-        if not c:
-            break
-        _tap_xy(*c)
-        time.sleep(1.2)
+    body = _blank_note()
     if not body:
-        return "打不开备忘录中转页"
-    eid, bx, by, bw, bh, old = body
+        return ("⛔ 备忘录里拿不到空白草稿（不会覆盖你已有的笔记）。"
+                "请打开备忘录手动新建一篇空笔记再重试")
+    eid, bx, by, bw, bh, _old = body
     # 右侧页边距：长按不会选中词，直接弹「选择 / 全选 / 粘贴」，跟文本多长无关
     mx, my = bx + bw - 12, by + bh / 2
-    if old.strip():
-        # 有旧内容：先全选，下面 setValue 会覆盖选区
-        if not _select_all(mx, my):
-            return "备忘录里没弹出「全选」菜单"
     try:
         _req("POST", f"/element/{eid}/value",
              json={"text": text, "value": list(text)}, timeout=25)
@@ -630,7 +695,7 @@ def _fill_clipboard(text: str) -> str:
     if not _menu_click("拷贝", tries=6, settle=0.4):
         return "没找到「拷贝」菜单"
     time.sleep(0.25)
-    # 拷完顺手清空笔记：下一轮省掉一次「全选」
+    # 这篇是确认过「写之前是空的」才写的草稿，清空是安全的
     try:
         k = _find("delete")
         if k:
