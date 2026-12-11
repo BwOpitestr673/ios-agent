@@ -530,6 +530,19 @@ def _send_button(root=None):
     return None
 
 
+def _has_leftover(x: float | None = None, y: float | None = None) -> bool:
+    """输入框里是不是还有没发出去的字。
+
+    能读到 value 就直接看；读不到（Flutter / Kelivo）就看**有没有「发送」按钮**——
+    这类 App 都是「有内容才出现发送键」，所以它就是一个可靠的残留信号。
+    """
+    if x is not None and y is not None:
+        t = _textview_at(x, y)
+        if t and t.strip():
+            return True
+    return _send_button() is not None
+
+
 def _textview_at(x: float, y: float, root=None) -> str | None:
     """(x, y) 落在哪个输入框里，返回它的当前文本（取面积最小的那个）。
 
@@ -1186,6 +1199,15 @@ def _paste_into_body(text: str, x: float, y: float, send: bool) -> str:
                 x, y = pos
         time.sleep(0.15)
 
+        # 有残留先清掉，否则新内容会接在旧的后面一起发出去
+        if _has_leftover(x, y):
+            rect = _input_box_rect()
+            if rect and _clear_field(rect):
+                time.sleep(0.35)
+                pos = _find_input_box()
+                if pos:
+                    x, y = pos
+
         ok = _long_press_menu(x, y, "粘贴")
         if not ok:
             # 自愈：位置可能又变了，重新定位再按一次
@@ -1267,8 +1289,9 @@ def _send_hid(text: str) -> str:
             time.sleep(0.5)
             if not _input_ready():
                 continue                      # 键盘没起来，重来
-        if _textview_at(cx, cy):
+        if _has_leftover(cx, cy):
             _clear_field(rect)                # 有残留，先清掉，否则会拼在一起
+            time.sleep(0.3)
         try:
             _req("POST", "/wda/keys", json={"value": list(text)}, timeout=20)
         except Exception:
