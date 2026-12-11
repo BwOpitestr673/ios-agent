@@ -13,6 +13,7 @@ iPhone 控制 MCP server（走 WebDriverAgent，不需要 Mac、不需要 Appium
 import base64
 import json
 import os
+import re
 import subprocess
 import time
 import xml.etree.ElementTree as ET
@@ -515,23 +516,41 @@ def _find_in_tree(root, name: str, prefer=("XCUIElementTypeButton",)) -> tuple[f
     return (hits[0][1], hits[0][2])
 
 
+SEND_LABELS = ("发送", "Send")
+
+
+def _send_button(root=None):
+    """找「发送」按钮。Kelivo 是英文 Send，DeepSeek 是「发送」。"""
+    if root is None:
+        root = _tree()
+    for name in SEND_LABELS:
+        c = _find_in_tree(root, name)
+        if c:
+            return c
+    return None
+
+
 def _textview_at(x: float, y: float, root=None) -> str | None:
-    """(x, y) 落在哪个输入框里，返回它的当前文本（取面积最小的那个）。"""
+    """(x, y) 落在哪个输入框里，返回它的当前文本（取面积最小的那个）。
+
+    Flutter 里输入框有时是 TextField 而不是 TextView（Kelivo 就是），两个都查。
+    """
     if root is None:
         root = _tree()
     if root is None:
         return None
     best = None
-    for el in root.iter("XCUIElementTypeTextView"):
-        try:
-            ex, ey = float(el.get("x", 0) or 0), float(el.get("y", 0) or 0)
-            ew, eh = float(el.get("width", 0) or 0), float(el.get("height", 0) or 0)
-        except ValueError:
-            continue
-        if ex <= x <= ex + ew and ey <= y <= ey + eh:
-            area = ew * eh
-            if best is None or area < best[0]:
-                best = (area, el.get("value") or "")
+    for tag in ("XCUIElementTypeTextView", "XCUIElementTypeTextField"):
+        for el in root.iter(tag):
+            try:
+                ex, ey = float(el.get("x", 0) or 0), float(el.get("y", 0) or 0)
+                ew, eh = float(el.get("width", 0) or 0), float(el.get("height", 0) or 0)
+            except ValueError:
+                continue
+            if ex <= x <= ex + ew and ey <= y <= ey + eh:
+                area = ew * eh
+                if best is None or area < best[0]:
+                    best = (area, el.get("value") or "")
     return best[1] if best else None
 
 
@@ -545,6 +564,20 @@ def _wait_fg(bundle: str, timeout: float = 6.0) -> bool:
             return True
         time.sleep(0.2)
     return False
+
+
+def _launch_soft(bundle: str, wait: float = 8.0) -> bool:
+    """启动 App，但**不信任 `/wda/apps/launch` 的返回**。
+
+    这个接口要等 App 完全空闲才肯返回，备忘录这类加载慢的会直接超时
+    （`read timeout=30`），可 App 其实已经在起来了。所以超时按成功处理，
+    再用「前台到底是谁」来确认。
+    """
+    try:
+        _req("POST", "/wda/apps/launch", json={"bundleId": bundle}, timeout=12)
+    except Exception:
+        _invalidate()
+    return _wait_fg(bundle, wait)
 
 
 def _note_body() -> tuple[str, float, float, float, float, str] | None:
@@ -673,8 +706,7 @@ def _blank_note() -> tuple[str, float, float, float, float, str] | None:
 
 def _fill_clipboard(text: str) -> str:
     """借备忘录把文本塞进系统剪贴板：新建空白笔记 → 写入 → 全选 → 拷贝。"""
-    _req("POST", "/wda/apps/launch", json={"bundleId": "com.apple.mobilenotes"}, timeout=30)
-    if not _wait_fg("com.apple.mobilenotes", 6):
+    if not _launch_soft("com.apple.mobilenotes", 12):
         return "备忘录没切到前台"
     body = _blank_note()
     if not body:
@@ -1129,8 +1161,7 @@ def _paste_into_body(text: str, x: float, y: float, send: bool) -> str:
             last = r
             continue
         if fg and "mobilenotes" not in fg:
-            _req("POST", "/wda/apps/launch", json={"bundleId": fg}, timeout=30)
-            _wait_fg(fg, 6)
+            _launch_soft(fg, 8)
             time.sleep(0.45)          # 等窗口恢复、键盘归位
 
         # 坐标在切回来之后再量
@@ -1169,19 +1200,21 @@ def _paste_into_body(text: str, x: float, y: float, send: bool) -> str:
         time.sleep(0.35)
         root = _tree()
         got = _textview_at(x, y, root)
-        if got is None:
-            return f"已粘贴 {len(text)} 字（这个输入框读不到内容，没校验）"
-        if not ((tail and tail in got) or len(got) >= 500):
+        # Flutter 的输入框往往读不到 value（Kelivo 就是）。读不到就不校验，但**照样往下走**，
+        # 不能因为「看不见」就不发。
+        checked = bool(got and got.strip())
+        if checked and not ((tail and tail in got) or len(got) >= 500):
             last = f"粘贴后内容对不上（框里 {len(got)} 字）"
             _invalidate()
             continue
 
         if not send:
-            return f"已粘贴 {len(text)} 字"
+            return (f"已粘贴 {len(text)} 字" if checked
+                    else f"已粘贴 {len(text)} 字（这个输入框读不到内容，没校验）")
 
-        btn = _find_in_tree(root, "发送")
+        btn = _send_button(root)
         if not btn:
-            btn = _find_in_tree(_tree(), "发送")
+            btn = _send_button(_tree())
         if not btn:
             return f"已粘贴 {len(text)} 字，但没找到「发送」按钮，请手动点一下"
         _mark_send_base()
@@ -1243,10 +1276,10 @@ def _send_hid(text: str) -> str:
             return "⛔ 输入超时，WDA 可能卡死，用 ios_restart"
         _invalidate()
         time.sleep(0.35)
-        btn = _find_in_tree(_tree(), "发送")
+        btn = _send_button(_tree())
         if not btn:
             time.sleep(0.8)
-            btn = _find_in_tree(_tree(), "发送")
+            btn = _send_button(_tree())
         if not btn:
             return "⛔ 字打好了但没找到「发送」按钮（可能还在生成中，稍后再试）"
         _mark_send_base()
@@ -1451,9 +1484,46 @@ def _ai_texts(xml: str) -> list[tuple[float, str]]:
     return out
 
 
+_KELIVO_TS = re.compile(r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$")
+
+
+def _kelivo_bodies(xml: str) -> list[tuple[float, str]]:
+    """Kelivo 的消息正文：每条消息是一个元素，`name` 形如 `说话人\\n时间\\n正文`。
+
+    用户消息的正文在子节点里，父节点只有「用户\\n时间」两行，所以要求 **≥3 行**，
+    正好把用户消息滤掉，只留 AI 回复。
+    """
+    try:
+        root = ET.fromstring(xml)
+    except Exception:
+        return []
+    out, seen = [], set()
+    for el in root.iter():
+        nm = (el.get("name") or el.get("label") or "").strip()
+        if "\n" not in nm:
+            continue
+        lines = [s.strip() for s in nm.split("\n")]
+        if len(lines) < 3 or not _KELIVO_TS.match(lines[1]):
+            continue
+        body = "\n".join(lines[2:]).strip()
+        if not body:
+            continue
+        try:
+            y = float(el.get("y", 0) or 0)
+        except ValueError:
+            y = 0.0
+        key = (round(y), body)
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append((y, body))
+    out.sort(key=lambda v: v[0])
+    return out
+
+
 def _reply_signature(xml: str):
     """回复区的指纹：条数 + 总长 + 最后一条长度。"""
-    texts = _ai_texts(xml)
+    texts = _kelivo_bodies(xml) or _ai_texts(xml)
     if not texts:
         return None
     return (len(texts), sum(len(t) for _, t in texts), len(texts[-1][1]))
@@ -1461,7 +1531,7 @@ def _reply_signature(xml: str):
 
 def _last_reply_text(xml: str) -> str | None:
     """最新一条 AI 回复（最靠下的整宽文本）。"""
-    texts = _ai_texts(xml)
+    texts = _kelivo_bodies(xml) or _ai_texts(xml)
     return texts[-1][1] if texts else None
 
 
@@ -1542,9 +1612,9 @@ def ios_launch(bundle_id: str) -> str:
     why = pol.check_app(bundle_id)
     if why:
         return f"⛔ 已拦截：{why}。"
-    _req("POST", "/wda/apps/launch", json={"bundleId": bundle_id})
-    _invalidate()
-    return f"已启动 {bundle_id}"
+    if _launch_soft(bundle_id, 8):
+        return f"已启动 {bundle_id}"
+    return f"⛔ 启动 {bundle_id} 后前台不是它（可能被锁屏或系统弹窗挡住）"
 
 
 @mcp.tool(name="home")
