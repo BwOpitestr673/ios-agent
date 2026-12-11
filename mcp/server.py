@@ -1522,8 +1522,16 @@ def _kelivo_bodies(xml: str) -> list[tuple[float, str]]:
 
 
 def _reply_signature(xml: str):
-    """回复区的指纹：条数 + 总长 + 最后一条长度。"""
-    texts = _kelivo_bodies(xml) or _ai_texts(xml)
+    """回复区的指纹。
+
+    Kelivo 只按**最后一条**的正文算：会话变长后老消息会滚出屏幕，
+    条数会变，但那不代表有新回复。
+    """
+    kel = _kelivo_bodies(xml)
+    if kel:
+        last = kel[-1][1]
+        return ("k", len(last), last[:16], last[-16:])
+    texts = _ai_texts(xml)
     if not texts:
         return None
     return (len(texts), sum(len(t) for _, t in texts), len(texts[-1][1]))
